@@ -4223,15 +4223,23 @@ ${report}
     return written ? result : [];
   }
   __name(outline, "outline");
+  var shortDay = new Intl.DateTimeFormat(void 0, { weekday: "short", month: "short", day: "numeric" });
+  var fullDay = new Intl.DateTimeFormat(void 0, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
   function journalTimestamp(value) {
     if (!value || typeof value !== "object" || value.formatted) return datetimeLabel(value);
+    const date = /* @__PURE__ */ __name((d) => {
+      if (!/^\d{8}$/.test(d)) return "";
+      const day = dateFromKey(Number(d));
+      const label = day.getFullYear() === (/* @__PURE__ */ new Date()).getFullYear() ? shortDay : fullDay;
+      return label.format(day).replace(/,/g, "");
+    }, "date");
     const time = /* @__PURE__ */ __name((part) => {
       const match = /^(\d\d)(\d\d)(\d\d)?$/.exec(part?.t?.t ?? part?.t ?? "");
       if (!match) return "";
       return match[1] + ":" + match[2] + (match[3] && match[3] !== "00" ? ":" + match[3] : "");
     }, "time");
-    const start = [datetimeLabel({ d: value.d }), time(value)].filter(Boolean).join(" ");
-    const end = [value.r?.d !== value.d && datetimeLabel({ d: value.r?.d }), time(value.r)].filter(Boolean).join(" ");
+    const start = [date(value.d), time(value)].filter(Boolean).join(" ");
+    const end = [value.r?.d !== value.d && date(value.r?.d), time(value.r)].filter(Boolean).join(" ");
     return start && end ? start + " \u2014 " + end : start || end;
   }
   __name(journalTimestamp, "journalTimestamp");
@@ -4471,13 +4479,14 @@ ${report}
     );
   }
   __name(reference, "reference");
-  function renderText(line, data) {
+  function renderText(line, data, stamps) {
     const resolve = {
       recordName: /* @__PURE__ */ __name((id) => data.getRecord(id)?.getName(), "recordName"),
       userName: /* @__PURE__ */ __name((id) => data.getActiveUsers().find((u) => u.guid === id)?.getDisplayName(), "userName")
     };
+    let stamp = 0;
     const text = line.segments.map((s) => {
-      const value = s.type === "datetime" ? journalTimestamp(s.text) : segmentLabel(s, resolve);
+      const value = s.type === "datetime" ? stamps?.[stamp++] || journalTimestamp(s.text) : segmentLabel(s, resolve);
       if (value && (s.type === "link" || s.type === "linkobj")) {
         const url = typeof s.text === "string" ? s.text : s.text?.link;
         if (typeof url === "string" && /^(https?:\/\/|mailto:)/i.test(url)) {
@@ -4499,7 +4508,7 @@ ${report}
     const ref = line.props?.itemref;
     const guid = typeof ref === "string" ? ref : ref?.guid;
     if (typeof guid === "string" && guid) return reference(guid, segmentLabel({ type: "ref", text: ref }, resolve));
-    if (line.type === "text") return "\xA0";
+    if (line.type === "text" || line.type === "task" || line.type === "heading") return "\xA0";
     return line.type === "query" ? "Live query" : line.type[0].toUpperCase() + line.type.slice(1);
   }
   __name(renderText, "renderText");
@@ -5054,6 +5063,33 @@ ${report}
       entry.footer = footer;
     }
     /** @param {Entry} entry */
+    rememberEditor(entry) {
+      const list = this.editor.querySelector(".content-container > listview-editor > .listview-items");
+      if (!list?.firstElementChild) return false;
+      let changed = false;
+      for (const arrow of list.querySelectorAll(":scope > .listitem[data-guid] > .line-fold-chevron")) {
+        const guid = arrow.parentElement?.getAttribute("data-guid");
+        const open = !arrow.parentElement?.classList.contains("listitem-folded") && !arrow.classList.contains("ti-chevron-right");
+        if (!guid || this.branches.has(guid) === open) continue;
+        if (open) this.branches.add(guid);
+        else this.branches.delete(guid);
+        changed = true;
+      }
+      const stamps = /* @__PURE__ */ new Map();
+      for (const tag of list.querySelectorAll(":scope > .listitem[data-guid] > .line-div > .lineitem-datetime")) {
+        const guid = tag.parentElement?.parentElement?.getAttribute("data-guid");
+        if (!guid) continue;
+        const labels2 = stamps.get(guid) || [];
+        if (entry.stamps?.get(guid)?.[labels2.length] !== tag.textContent) changed = true;
+        labels2.push(tag.textContent || "");
+        stamps.set(guid, labels2);
+      }
+      if (entry.stamps && entry.stamps.size !== stamps.size) changed = true;
+      entry.stamps = stamps;
+      if (changed && entry.loaded) this.invalidate(entry);
+      return true;
+    }
+    /** @param {Entry} entry */
     rememberFooter(entry) {
       if (!this.settings.backlinks) return;
       const button = this.editor.querySelector(backlinkSelector);
@@ -5084,6 +5120,7 @@ ${report}
       const active = entry === this.find(this.record);
       this.expansion.set(entry.key, false);
       if (active) {
+        this.rememberEditor(entry);
         this.rememberFooter(entry);
         this.collapsed = true;
       }
@@ -5102,7 +5139,10 @@ ${report}
       const dest = { ...this.destination(entry), titleY: entry.header.getBoundingClientRect().top, ...point };
       const switching = dest.guid !== this.record.guid;
       const previous = switching && !this.collapsed && this.find(this.record);
-      if (previous) this.rememberFooter(previous);
+      if (previous) {
+        this.rememberEditor(previous);
+        this.rememberFooter(previous);
+      }
       this.interacted = true;
       this.collapsed = switching;
       if (!switching) this.expansion.set(entry.key, true);
@@ -5137,6 +5177,7 @@ ${report}
       const imagesExpected = !!active.rows.querySelector(".cj-image");
       const expectFooter = this.settings.backlinks && !!active.footer;
       let waiting = !this.collapsed && dest?.titleY !== void 0 && (expectFooter || imagesExpected);
+      let captured = false;
       let placed = false;
       const adjust = /* @__PURE__ */ __name(() => {
         const elapsed = performance.now() - start;
@@ -5151,6 +5192,7 @@ ${report}
           waiting = elapsed < 500 && (pendingImage || expectFooter && !this.editor.querySelector(backlinkSelector));
           this.scroller.classList.toggle("cj-opening", waiting);
         }
+        if (!captured && !waiting && !this.collapsed) captured = this.rememberEditor(active);
         const row = !waiting && dest?.line && this.editor.querySelector('.content-container > listview-editor .listitem[data-guid="' + CSS.escape(dest.line) + '"]');
         const rect = row ? row.getBoundingClientRect() : null;
         const delta = rect?.height && dest?.y !== void 0 ? rect.top - dest.y : titleY !== void 0 ? active.header.getBoundingClientRect().top - titleY : active.node.getBoundingClientRect().top - this.edge();
@@ -5247,6 +5289,7 @@ ${report}
         entry.revision++;
         this.recycle(entry.rows);
         entry.parts = void 0;
+        entry.stamps = void 0;
         entry.loaded = false;
         entry.footer = void 0;
         entry.refCount = void 0;
@@ -5373,8 +5416,10 @@ ${report}
       const known = this.records.has(key) && !this.empty.has(key);
       this.records.set(key, record);
       const entry = this.days.find((d) => d.key === key);
-      if (entry) this.invalidate(entry);
-      else if (!known) {
+      if (entry) {
+        entry.stamps = void 0;
+        this.invalidate(entry);
+      } else if (!known) {
         this.empty.delete(key);
         this.referenceDays.delete(key);
         this.noCaret.delete(key);
@@ -5521,12 +5566,17 @@ ${report}
       const row = h("div", { class: line.type === "text" ? "cj-line" : "cj-line cj-" + line.type });
       row.style.setProperty("--cj-depth", String(Math.min(depth, 12)));
       const { guid, type } = line;
+      if (String(type) === "hr") {
+        row.classList.add("listitem-hr");
+        row.append(h("div", { class: "line-div hr-divider" }, h("hr")));
+        return row;
+      }
       const task = type === "task";
       const linked = line.segments.some((s) => s.type === "link" || s.type === "linkobj");
       const control = linked ? "div" : "button";
       const content = h(task ? control : "span", {
         class: task ? "cj-text cj-text-content line-div" : "cj-text-content line-div"
-      }, renderText(line, this.plugin.data));
+      }, renderText(line, this.plugin.data, entry.stamps?.get(guid)));
       if (branch) {
         const open = this.branches.has(guid);
         row.append(h("button", {
@@ -6066,7 +6116,7 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.1.1";
+  var PLUGIN_VERSION = "1.1.2";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";

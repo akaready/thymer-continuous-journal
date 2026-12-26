@@ -2,7 +2,7 @@
 	"id": "akaready.continuous-journal",
 	"name": "Continuous Journal",
 	"author": "@akaready",
-	"version": "1.1.1",
+	"version": "1.1.2",
 	"type": "global",
 	"description": "Scroll through your Thymer Journal as one continuous view. Edit entries in place, check off tasks, and move between days with the arrow keys.",
 	"homepage": "https://github.com/akaready/thymer-continuous-journal",
