@@ -1,3 +1,85 @@
 # Continuous Journal
 
-Read and edit your Thymer Journal as one continuous scroll.
+Scroll through your **Thymer Journal** as one continuous page. Finish yesterday’s checklist, compare notes from last week, or start writing under today’s date without leaving the Journal.
+
+<img src="./continuous-journal.png" width="100%" alt="Thymer’s Continuous view showing several days of Blue Hour photography notes and tasks">
+
+## 📦 Install
+
+1. Open **Plugins → Add plugin → Install from URL** in Thymer.
+2. Paste `https://github.com/akaready/thymer-continuous-journal` and choose **Load Plugin → Install**.
+3. Open your Journal and select **Continuous** next to **Day**.
+
+Choose **Day** to switch back. Your view preference is saved. Check for new versions under **Plugins → Check for updates**.
+
+<details>
+<summary>Plugins Manager and manual installation</summary>
+
+In <a href="https://github.com/ahpatel/thymer-plugins-manager">Thymer Plugins Manager</a>, install from the same repository URL to receive update notifications.
+
+For a manual install, create a **global plugin**. Paste <a href="./plugin.json"><code>plugin.json</code></a> into Configuration and <a href="./plugin.js"><code>plugin.js</code></a> into Custom Code. Leave the Journal collection’s built-in code in place.
+
+</details>
+
+## 📖 Reading and writing
+
+Click a date or a line to open that day in Thymer’s editor. You can leave several dates expanded as you move around. Only one day has the editing caret at a time.
+
+- **Check off a task** directly in a preview. It updates the original journal entry.
+- **Collapse a day** by clicking its title again or pressing **Esc** in the editor. By default, its text, tasks, and images remain visible in preview.
+- **Visit a blank date** with the arrow keys. Press **Enter** on the title when you want to write. Browsing alone leaves the date unwritten.
+- **Fold Upcoming** by clicking anywhere on its heading when today’s editor is open. The section appears when Thymer has results to show.
+
+The view uses your existing journal pages. Images load as you scroll nearby. The native editor shows full attachments, live queries, and other interactive blocks.
+
+## ⌨️ Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓ | Move between titles and editable lines in display order. |
+| Enter / Space on a date | Expand or collapse that day. |
+| Esc while editing | Return to the preview. |
+| ⌘J on Mac, Ctrl+J elsewhere | Scroll to today. |
+| Ctrl+[ / Ctrl+] | Move to the previous or next visible date. |
+| Enter / Space on Upcoming | Toggle the section. |
+| ← / → on Upcoming | Collapse or expand it. |
+| ⌘/ on Mac, Ctrl+/ elsewhere | Toggle Upcoming while its heading is selected. |
+
+From today’s first line, press **↑** to select Upcoming when it’s visible. Press **↑** again for the date title. Month dividers and embedded query results are skipped.
+
+## 🎛️ Make it yours
+
+Open the command palette and choose **Plugin: Continuous Journal**.
+
+| Setting | What it changes |
+| --- | --- |
+| **Newest first** or **Oldest first** | Puts earlier dates below or above the current day. |
+| **Show empty past days** and **Show empty future days** | Choose independently which gaps appear in the scroll. |
+| **Compact empty days** | Uses smaller titles for unwritten days. On by default. |
+| **Compact collapsed days** | Reduce a populated day to just its title when you collapse it. Off by default. |
+| **Always show today** and **Show month dividers** | Keep today in the list and mark month boundaries. |
+| **Show images in previews** | Turn off to show filenames instead. |
+| **Show Upcoming on today’s page** | Choose whether to include the section. |
+| **Remember scroll position** | Return to your reading position when reopening the same journal page on this device. |
+
+Under **Shortcuts**, change the date bindings or assign keys to **Toggle journal view** and **Toggle Upcoming**. Both toggles start unassigned. Settings take effect immediately. Use the device controls in the panel header to share settings across devices or return to your shared preferences.
+
+## 🔗 Works with
+
+<a href="https://github.com/akaready/thymer-collection-icons">Collection Icons</a> and <a href="https://github.com/akaready/thymer-collection-colors">Collection Colors</a> can give preview links the same icons and colors as editor links. Use Collection Icons **1.2.10** or later for preview styling. <a href="https://github.com/akaready/thymer-journal-day-shortcuts">Journal Day Shortcuts</a> also works with the Journal toolbar. All three are optional.
+
+## 🛠️ Troubleshooting
+
+If you don’t see the switch, check that the plugin is enabled, then reopen a Journal day. If you report a problem in <a href="https://github.com/akaready/thymer-continuous-journal/issues">GitHub Issues</a>, include your Thymer platform, plugin version, and what you clicked or pressed. Please redact private entries from screenshots.
+
+## 📊 Anonymous Usage Counter
+
+The plugin sends its slug to <a href="https://www.goatcounter.com/">GoatCounter</a> once on installation and once per active day. It does not include journal text, images, dates, or workspace identifiers in those events. See the <a href="https://thymer-plugins.goatcounter.com">public dashboard</a>.
+
+To opt out, enable Do Not Track or run `localStorage.setItem('tps-telemetry-opt-out','1')` in the console.
+
+## 🤍 Support
+
+Continuous Journal is free for <a href="./LICENSE">non-commercial use</a>. If it’s useful, star the repo, share feedback, or <a href="https://buymeacoffee.com/akaready">buy me a coffee</a>.
+
+Made for the Thymer community by <a href="https://akaready.com">@akaready</a>.
