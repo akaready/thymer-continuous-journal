@@ -25,6 +25,8 @@ For a manual install, create a **global plugin**. Paste <a href="./plugin.json">
 
 Click a date or a line to open that day in Thymer’s editor. You can leave several dates expanded as you move around. Only one day has the editing caret at a time.
 
+Nested outlines start folded in previews. Click the chevron beside a parent line to show or hide its children. The preview loads nearby dates as you scroll. You can open a long transcript and read all the way to the end.
+
 - **Check off a task** directly in a preview. It updates the original journal entry.
 - **Follow a link** from a preview, or click a day’s backlink count to open its references in Thymer.
 - **Collapse a day** by clicking its title again or pressing **Esc** in the editor. By default, its text, tasks, and images remain visible in preview.
