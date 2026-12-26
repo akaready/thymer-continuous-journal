@@ -4065,6 +4065,7 @@ ${report}
     compactCollapsed: false,
     months: true,
     images: true,
+    backlinks: true,
     upcoming: true,
     remember: true,
     oldestFirst: false,
@@ -4073,7 +4074,8 @@ ${report}
     previous: "Ctrl+[",
     next: "Ctrl+]",
     toggle: "",
-    toggleUpcoming: ""
+    toggleUpcoming: "",
+    toggleBacklinks: ""
   };
   function validShortcut(combo) {
     const key = parseCombo(combo);
@@ -4108,7 +4110,7 @@ ${report}
       for (
         const action of
         /** @type {const} */
-        ["today", "previous", "next", "toggleUpcoming"]
+        ["today", "previous", "next", "toggleUpcoming", "toggleBacklinks"]
       ) {
         if (eventMatchesCombo(event, binding(settings, action))) return action;
       }
@@ -4560,6 +4562,10 @@ ${report}
     today = 0;
     /** @type {Set<number>} */
     empty = /* @__PURE__ */ new Set();
+    // Unwritten records with references, or whose count we skipped while
+    // backlinks were off. Reconsider only these dates when switching back.
+    /** @type {Set<number>} */
+    referenceDays = /* @__PURE__ */ new Set();
     /** @type {Set<number>} */
     noCaret = /* @__PURE__ */ new Set();
     // Thymer can report a larger count than the SDK. Remember that total
@@ -4711,10 +4717,17 @@ ${report}
     configure(settings) {
       if (this.settings.oldestFirst !== settings.oldestFirst) [this.above, this.below] = [this.below, this.above];
       const imagesChanged = this.settings.images !== settings.images;
+      const linksChanged = this.settings.backlinks !== settings.backlinks;
       this.settings = settings;
+      if (linksChanged) {
+        for (const key of this.referenceDays) {
+          if (settings.backlinks) this.empty.delete(key);
+          else this.empty.add(key);
+        }
+      }
       this.layout();
-      if (imagesChanged) {
-        for (const entry of this.nearby) if (entry.rows.querySelector(".cj-image")) this.invalidate(entry);
+      for (const entry of this.nearby) {
+        if (linksChanged && settings.backlinks || imagesChanged && entry.rows.querySelector(".cj-image")) this.invalidate(entry);
       }
       this.fill();
     }
@@ -4728,6 +4741,12 @@ ${report}
       const now = /* @__PURE__ */ new Date();
       this.today = dayNumber(now);
       const result = calendarWindow(active.date, now, this.records.keys(), this.empty, this.settings, this.above, this.below);
+      let anchor = previous;
+      if (previous && !result.keys.includes(previous.key)) {
+        const kept = new Set(result.keys);
+        const index = this.days.indexOf(previous);
+        anchor = this.days.slice(index + 1).find((day) => kept.has(day.key)) || this.days.slice(0, index).reverse().find((day) => kept.has(day.key)) || null;
+      }
       this.moreAbove = result.moreAbove;
       this.moreBelow = result.moreBelow;
       const pivot = dayNumber(active.date);
@@ -4767,11 +4786,11 @@ ${report}
       }
       const s = this.scroller;
       s.classList.toggle("cj-preview", this.collapsed);
+      s.classList.toggle("cj-hide-backlinks", !this.settings.backlinks);
       s.classList.toggle("cj-today", this.settings.upcoming && pivot === this.today);
       if (this.dateCursor?.header === this.fold && !this.upcomingVisible()) this.clearDateCursor();
       this.sizeViewport();
-      if (previous && y !== void 0) {
-        const anchor = previous.node.isConnected ? previous : this.days[result.keys.indexOf(pivot)];
+      if (anchor && y !== void 0) {
         s.scrollTop += anchor.node.getBoundingClientRect().top - (anchor === previous ? y : this.edge());
       }
       this.schedulePreviews();
@@ -4959,7 +4978,10 @@ ${report}
           return true;
         }
       }
-      const next = /* @__PURE__ */ __name(() => adjacentStop(active, this.days, !!focused, step, ({ key, rows }) => !rows.hidden && !this.noCaret.has(key) && (this.expansion.get(key) || this.records.has(key) && !this.empty.has(key))), "next");
+      const next = /* @__PURE__ */ __name(() => adjacentStop(active, this.days, !!focused, step, ({ key, rows }) => {
+        const written = this.records.has(key) && !this.empty.has(key) && !this.referenceDays.has(key);
+        return !rows.hidden && !this.noCaret.has(key) && (this.expansion.get(key) || written);
+      }), "next");
       let target = next();
       if (!target && (step < 0 ? this.moreAbove : this.moreBelow)) {
         if (step < 0) this.above += batch;
@@ -5033,6 +5055,7 @@ ${report}
     }
     /** @param {Entry} entry */
     rememberFooter(entry) {
+      if (!this.settings.backlinks) return;
       const button = this.editor.querySelector(backlinkSelector);
       if (!button) {
         if (this.editor.querySelector(":scope > .backrefs-footer:empty:not(.references-summary-pending)")) {
@@ -5043,7 +5066,7 @@ ${report}
       const count = Number(button?.getAttribute("data-backlink-count") || button?.querySelector(".id--references-count")?.textContent);
       if (!Number.isInteger(count) || count < 1) return;
       if (entry.refCount !== count) this.nativeCounts.set(entry.key, count);
-      this.empty.delete(entry.key);
+      if (this.empty.delete(entry.key)) this.referenceDays.add(entry.key);
       this.setBacklinks(entry, count);
       if (entry.footer && !entry.footer.parentElement) entry.rows.append(entry.footer);
     }
@@ -5051,7 +5074,7 @@ ${report}
     toggle(entry) {
       const cursor = this.dateCursor?.entry === entry ? this.dateCursor : void 0;
       if (!this.isExpanded(entry.key)) {
-        const blank = !this.records.has(entry.key) || this.empty.has(entry.key);
+        const blank = !this.records.has(entry.key) || this.empty.has(entry.key) || this.referenceDays.has(entry.key);
         const place = (cursor || blank) && !this.noCaret.has(entry.key);
         this.open(entry, place ? { move: { step: 1, x: cursor?.x ?? entry.header.getBoundingClientRect().left } } : void 0);
         return;
@@ -5112,7 +5135,8 @@ ${report}
       let titleY = dest?.titleY;
       const previews = active.rows.querySelectorAll(".cj-image img").length;
       const imagesExpected = !!active.rows.querySelector(".cj-image");
-      let waiting = !this.collapsed && dest?.titleY !== void 0 && (!!active.footer || imagesExpected);
+      const expectFooter = this.settings.backlinks && !!active.footer;
+      let waiting = !this.collapsed && dest?.titleY !== void 0 && (expectFooter || imagesExpected);
       let placed = false;
       const adjust = /* @__PURE__ */ __name(() => {
         const elapsed = performance.now() - start;
@@ -5124,7 +5148,7 @@ ${report}
             return img?.complete && img.naturalWidth && img.getBoundingClientRect().height;
           });
           const pendingImage = previews ? ready.length < previews : imagesExpected && elapsed < 150 && (!images.length || [...images].some((img) => !img.getBoundingClientRect().height));
-          waiting = elapsed < 500 && (pendingImage || !!active.footer && !this.editor.querySelector(backlinkSelector));
+          waiting = elapsed < 500 && (pendingImage || expectFooter && !this.editor.querySelector(backlinkSelector));
           this.scroller.classList.toggle("cj-opening", waiting);
         }
         const row = !waiting && dest?.line && this.editor.querySelector('.content-container > listview-editor .listitem[data-guid="' + CSS.escape(dest.line) + '"]');
@@ -5259,7 +5283,9 @@ ${report}
           const before = node.getBoundingClientRect();
           node.style.height = "";
           node.replaceChildren(...lines.map(({ line, depth, branch, number }) => this.row(entry, line, depth, number, branch)));
-          if (before.bottom <= this.edge()) this.scroller.scrollTop += node.getBoundingClientRect().height - before.height;
+          const after = node.getBoundingClientRect();
+          if (after.height) entry.partHeights?.set(lines[0].line.guid, after.height);
+          if (before.bottom <= this.edge()) this.scroller.scrollTop += after.bottom - before.bottom;
           void this.resolveLinks(entry, entry.revision, node);
         }
       }
@@ -5318,15 +5344,19 @@ ${report}
       const { key, header, node } = entry;
       const blank = !this.records.has(key) || this.empty.has(key);
       const expanded = this.expansion.get(key);
-      const compact = blank ? this.settings.compact && !expanded && (key !== this.today || expanded === false) : this.settings.compactCollapsed && expanded === false;
+      const linksOnly = !blank && this.settings.backlinks && this.referenceDays.has(key);
+      const collapsed = !blank && this.settings.compactCollapsed && expanded === false;
+      const compact = collapsed || (blank || linksOnly) && this.settings.compact && !expanded && (key !== this.today || expanded === false);
+      const inline = linksOnly && compact && !collapsed;
       header.setAttribute("aria-expanded", String(this.isExpanded(key)));
       node.classList.toggle("cj-compact", compact);
-      entry.rows.hidden = compact;
-      if (!blank) return;
+      node.classList.toggle("cj-links-only", inline);
+      entry.rows.hidden = compact && !inline;
+      if (!blank && !linksOnly) return;
       if (!expanded) {
         entry.rows.querySelector(".cj-blank-line")?.remove();
-      } else if (!entry.rows.firstChild) {
-        entry.rows.append(h("button", {
+      } else if (!entry.rows.querySelector(".cj-blank-line")) {
+        entry.rows.prepend(h("button", {
           type: "button",
           class: "cj-blank-line",
           "aria-label": entry.header.textContent,
@@ -5346,6 +5376,7 @@ ${report}
       if (entry) this.invalidate(entry);
       else if (!known) {
         this.empty.delete(key);
+        this.referenceDays.delete(key);
         this.noCaret.delete(key);
         this.layout();
         this.fill();
@@ -5355,6 +5386,7 @@ ${report}
     // the line pointed to before the edit or points to now.
     /** @param {string} source @param {PluginLineItemSegment[]} segments */
     refreshLinks(source, segments) {
+      if (!this.settings.backlinks) return;
       const targets = /* @__PURE__ */ new Set();
       for (const seg of segments) {
         if (seg.type !== "ref") continue;
@@ -5376,7 +5408,7 @@ ${report}
       try {
         const [items, refs] = await Promise.all([
           record.getLineItems(false),
-          this.backlinks(record)
+          this.settings.backlinks ? this.backlinks(record) : void 0
         ]);
         if (this.closed || entry.revision !== rev || !entry.node.isConnected) return;
         entry.loaded = true;
@@ -5386,9 +5418,12 @@ ${report}
         const wasEmpty = this.empty.has(entry.key);
         const before = entry.node.getBoundingClientRect();
         const above = before.bottom <= this.edge() + readingInset;
-        if (refs) entry.sources = refs.sources;
+        entry.sources = refs?.sources;
         const native = this.nativeCounts.get(entry.key);
-        if (refs || native) this.setBacklinks(entry, Math.max(refs?.count || 0, native || 0));
+        if (!this.settings.backlinks) this.setBacklinks(entry, 0);
+        else if (refs || native) this.setBacklinks(entry, Math.max(refs?.count || 0, native || 0));
+        if (!rows.length && (entry.footer || !this.settings.backlinks)) this.referenceDays.add(entry.key);
+        else this.referenceDays.delete(entry.key);
         const blank = !rows.length && !entry.footer;
         if (blank) this.empty.add(entry.key);
         else this.empty.delete(entry.key);
@@ -5403,29 +5438,32 @@ ${report}
         entry.parts = void 0;
         if (rows.length > 2 * linesPerPart) {
           entry.parts = [];
+          entry.partHeights ??= /* @__PURE__ */ new Map();
           for (let i = 0; i < rows.length; i += linesPerPart) {
             const lines = rows.slice(i, i + linesPerPart);
             const node = h("div", { class: "cj-part" });
-            node.style.height = "calc(" + lines.length + " * var(--cj-line-height, var(--ed-line-height, 26px)))";
+            const height = entry.partHeights.get(lines[0].line.guid);
+            node.style.height = height ? height + "px" : "calc(" + lines.length + " * var(--cj-line-height, var(--ed-line-height, 26px)))";
             entry.parts.push({ node, lines });
             next.push(node);
           }
         } else {
+          entry.partHeights = void 0;
           for (const { line, depth, branch, number } of rows) next.push(this.row(entry, line, depth, number, branch));
         }
-        if (!rows.length && entry.footer) next.push(h("div", { class: "cj-blank-line", "aria-hidden": "true" }));
         if (entry.footer) next.push(entry.footer);
         this.images.forget(entry.rows);
         entry.rows.style.height = "";
         entry.rows.replaceChildren(...next);
         this.syncDay(entry);
-        if (above) this.scroller.scrollTop += entry.node.getBoundingClientRect().height - before.height;
+        if (above) this.scroller.scrollTop += entry.node.getBoundingClientRect().bottom - before.bottom;
         const included = entry.key === this.today ? this.settings.showToday : entry.key < this.today ? this.settings.emptyPast : this.settings.emptyFuture;
         if (wasEmpty !== blank && !included) {
           this.layout();
           this.fill();
         }
-        await this.resolveLinks(entry, rev);
+        if (entry.parts) this.showParts(entry, entry.parts, this.scroller.getBoundingClientRect());
+        else await this.resolveLinks(entry, rev);
       } catch {
         if (!this.closed && entry.revision === rev) {
           entry.loaded = true;
@@ -5474,7 +5512,7 @@ ${report}
         const before = row?.getBoundingClientRect();
         node.replaceWith(reference(guid, label));
         if (row && before?.height && before.bottom <= this.edge()) {
-          this.scroller.scrollTop += row.getBoundingClientRect().height - before.height;
+          this.scroller.scrollTop += row.getBoundingClientRect().bottom - before.bottom;
         }
       }
     }
@@ -5591,7 +5629,7 @@ ${report}
       this.label.remove();
       this.fold.remove();
       for (const key of ["--cj-tabs-height", "--cj-start", "--cj-end", "--cj-inset", "--cj-list-top", "--cj-font-size", "--cj-line-height"]) s.style.removeProperty(key);
-      s.classList.remove("plg-continuous-journal", "cj-today", "cj-preview", "cj-tabs");
+      s.classList.remove("plg-continuous-journal", "cj-today", "cj-preview", "cj-tabs", "cj-hide-backlinks");
       s.scrollTop = Math.max(0, offset);
       this.days = [];
       this.records.clear();
@@ -5748,7 +5786,16 @@ ${report}
 .plg-continuous-journal > .panel-body > .layout-margin > .editor-panel {
 	padding-block: 0 !important;
 }
-.plg-continuous-journal .editor-panel > .backrefs-footer:empty { margin-block: 0; }
+/* Thymer normally leaves space for the end of a standalone document. */
+.plg-continuous-journal :is(.editor-panel > .backrefs-footer, .cj-backlinks) {
+	margin-block: 0;
+}
+.plg-continuous-journal :is(.editor-panel > .backrefs-footer, .cj-backlinks):has(.references-toggle) {
+	margin-block: 8px 0;
+}
+.plg-continuous-journal.cj-hide-backlinks :is(.editor-panel > .backrefs-footer, .cj-backlinks) {
+	display: none;
+}
 .plg-continuous-journal:not(.cj-today) .editor-panel .upcoming-container,
 .plg-continuous-journal .upcoming-container:has(.cj-fold[aria-expanded="false"]) > .id--auxiliary-listview {
 	display: none !important;
@@ -5813,6 +5860,14 @@ ${report}
 	line-height: normal;
 }
 .plg-continuous-journal .cj-backlinks .references-header { display: flex; align-items: center; }
+.plg-continuous-journal .cj-days .cj-links-only {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: 8px;
+}
+.plg-continuous-journal .cj-links-only > .cj-month { grid-column: 1 / -1; }
+.plg-continuous-journal .cj-days .cj-links-only .cj-backlinks { margin-block: 0 4px; }
 .plg-continuous-journal .cj-text a[href] { cursor: pointer; }
 .plg-continuous-journal .cj-days .cj-day-title {
 	display: block;
@@ -5977,6 +6032,8 @@ ${report}
 	}
 	.plg-continuous-journal .cj-days .cj-day { padding-top: 12px; }
 	.plg-continuous-journal .cj-days .cj-compact { padding-top: 0; }
+	.plg-continuous-journal .cj-days .cj-links-only .cj-backlinks { margin-block: 0; }
+	.plg-continuous-journal .cj-links-only .references-toggle { min-width: 44px; min-height: 44px; }
 	.plg-continuous-journal .cj-days .cj-day-title,
 	.plg-continuous-journal .cj-days .cj-compact .cj-day-title {
 		min-height: 44px;
@@ -6009,12 +6066,19 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.0.3";
+  var PLUGIN_VERSION = "1.1.1";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";
   var modes = [{ label: "Day", value: "day" }, { label: "Continuous", value: "continuous" }];
-  var labels = { today: "Scroll to today", previous: "Previous day", next: "Next day", toggle: "Toggle journal view", toggleUpcoming: "Toggle Upcoming" };
+  var labels = {
+    today: "Scroll to today",
+    previous: "Previous day",
+    next: "Next day",
+    toggle: "Toggle journal view",
+    toggleUpcoming: "Toggle Upcoming",
+    toggleBacklinks: "Toggle backlinks"
+  };
   var actions = (
     /** @type {Action[]} */
     Object.keys(labels)
@@ -6087,10 +6151,11 @@ ${report}
         })
       );
       const changed = /* @__PURE__ */ __name((e) => {
-        const segments = "getSegments" in e ? e.getSegments() : null;
+        const linkSource = this.settings.backlinks && e.lineItemGuid;
+        const segments = linkSource && "getSegments" in e ? e.getSegments() : null;
         for (const { feed } of this.panes.values()) {
           if (e.recordGuid) feed?.refresh(e.recordGuid);
-          if (e.lineItemGuid) feed?.refreshLinks(e.lineItemGuid, segments || []);
+          if (linkSource) feed?.refreshLinks(linkSource, segments || []);
         }
       }, "changed");
       this.handlers.push(this.events.on("record.created", changed), this.events.on("lineitem.deleted", changed));
@@ -6193,6 +6258,7 @@ ${report}
       event.stopImmediatePropagation();
       if (event.repeat) return;
       if (action === "toggle") this.choose(!this.continuous, pane);
+      else if (action === "toggleBacklinks") this.update({ backlinks: !this.settings.backlinks });
       else if (action !== "toggleUpcoming") pane.feed?.jump(action);
     }, "onKey");
     /** @param {string} message */
@@ -6438,6 +6504,7 @@ ${report}
             check("compactCollapsed", "Compact collapsed days"),
             check("months", "Show month dividers"),
             check("images", "Show images in previews"),
+            check("backlinks", "Show backlinks"),
             check("upcoming", "Show Upcoming on today\u2019s page")
           ] }),
           section({ label: "Navigation", body: [

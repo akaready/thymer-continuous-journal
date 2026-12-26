@@ -62,10 +62,11 @@ Open the command palette and choose **Plugin: Continuous Journal**.
 | **Compact collapsed days** | Reduce a populated day to just its title when you collapse it. Off by default. |
 | **Always show today** and **Show month dividers** | Keep today in the list and mark month boundaries. |
 | **Show images in previews** | Turn off to show filenames instead. |
+| **Show backlinks** | Show backlink counts in previews and the open day. On compact days with no notes, the count sits beside the date. |
 | **Show Upcoming on today’s page** | Choose whether to include the section. |
 | **Remember scroll position** | Return to your reading position when reopening the same journal page on this device. |
 
-Under **Shortcuts**, change the date bindings or assign keys to **Toggle journal view** and **Toggle Upcoming**. Both toggles start unassigned. Settings take effect immediately. Use the device controls in the panel header to share settings across devices or return to your shared preferences.
+Under **Shortcuts**, change the date bindings or assign keys to **Toggle journal view**, **Toggle Upcoming**, and **Toggle backlinks**. These shortcuts start unassigned. Settings take effect immediately. Use the device controls in the panel header to share settings across devices or return to your shared preferences.
 
 ## 🔗 Works with
 
