@@ -27,7 +27,7 @@ Click a date or a line to open that day in Thymer’s editor. You can leave seve
 
 Nested outlines start folded in previews. When you leave a day, its preview keeps the sections you had open in the editor. Click the chevron beside a parent line to show or hide its children. The preview loads nearby dates as you scroll. You can open a long transcript and read all the way to the end.
 
-- **Check off a task** directly in a preview. It updates the original journal entry.
+- **Check off a task** directly in a preview. Scheduled tasks update the original task, and the arrow beside one takes you to its source.
 - **Follow a link** from a preview, or click a day’s backlink count to open its references in Thymer.
 - **Collapse a day** by clicking its title again or pressing **Esc** in the editor. By default, its text, tasks, and images remain visible in preview.
 - **Visit a blank date** with the arrow keys. Press **Enter** on the title when you want to write. Browsing alone leaves the date unwritten.

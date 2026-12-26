@@ -4234,9 +4234,8 @@ ${report}
       return label.format(day).replace(/,/g, "");
     }, "date");
     const time = /* @__PURE__ */ __name((part) => {
-      const match = /^(\d\d)(\d\d)(\d\d)?$/.exec(part?.t?.t ?? part?.t ?? "");
-      if (!match) return "";
-      return match[1] + ":" + match[2] + (match[3] && match[3] !== "00" ? ":" + match[3] : "");
+      const match = /^(\d\d)(\d\d)(?:\d\d)?$/.exec(part?.t?.t ?? part?.t ?? "");
+      return match ? match[1] + ":" + match[2] : "";
     }, "time");
     const start = [date(value.d), time(value)].filter(Boolean).join(" ");
     const end = [value.r?.d !== value.d && date(value.r?.d), time(value.r)].filter(Boolean).join(" ");
@@ -5294,6 +5293,7 @@ ${report}
         entry.footer = void 0;
         entry.refCount = void 0;
         entry.sources = void 0;
+        entry.targets = void 0;
       }
       this.nearby = next;
       for (const entry of next) {
@@ -5313,8 +5313,8 @@ ${report}
     }
     // A single open branch can occupy hundreds of screens. Reserve its
     // full extent and mount only the spans of lines around the viewport.
-    /** @param {Entry} entry @param {Part[]} parts @param {DOMRect} bounds */
-    showParts(entry, parts, bounds) {
+    /** @param {Entry} entry @param {Part[]} parts @param {DOMRect} bounds @param {LineTargets} [targets] */
+    showParts(entry, parts, bounds, targets) {
       if (!entry.rows.getClientRects().length) return;
       const at = /* @__PURE__ */ __name((y) => readingIndex(parts.length, (i) => parts[i].node.getBoundingClientRect().top, y), "at");
       const first = at(bounds.top - previewMargin);
@@ -5329,7 +5329,7 @@ ${report}
           const after = node.getBoundingClientRect();
           if (after.height) entry.partHeights?.set(lines[0].line.guid, after.height);
           if (before.bottom <= this.edge()) this.scroller.scrollTop += after.bottom - before.bottom;
-          void this.resolveLinks(entry, entry.revision, node);
+          void this.resolveLinks(entry, entry.revision, node, targets);
         }
       }
     }
@@ -5431,15 +5431,14 @@ ${report}
     // the line pointed to before the edit or points to now.
     /** @param {string} source @param {PluginLineItemSegment[]} segments */
     refreshLinks(source, segments) {
-      if (!this.settings.backlinks) return;
       const targets = /* @__PURE__ */ new Set();
-      for (const seg of segments) {
+      for (const seg of this.settings.backlinks ? segments : []) {
         if (seg.type !== "ref") continue;
         const guid = typeof seg.text === "string" ? seg.text : seg.text?.guid;
         if (guid) targets.add(guid);
       }
       for (const entry of this.nearby) {
-        if (!entry.sources?.has(source)) continue;
+        if (!entry.targets?.has(source) && !(this.settings.backlinks && entry.sources?.has(source))) continue;
         const target = this.records.get(entry.key);
         if (target) targets.add(target.guid);
       }
@@ -5456,14 +5455,25 @@ ${report}
           this.settings.backlinks ? this.backlinks(record) : void 0
         ]);
         if (this.closed || entry.revision !== rev || !entry.node.isConnected) return;
-        entry.loaded = true;
         const rows = outline(items, this.branches);
+        const targets = /* @__PURE__ */ new Map();
+        if (entry.targets?.size) {
+          for (const marker of entry.rows.querySelectorAll(".cj-task.listitem-ref > .line-div > .lineitem-lineref")) {
+            const guid = marker.getAttribute("data-guid");
+            if (!guid || targets.has(guid)) continue;
+            const task = await this.readTarget(guid);
+            if (this.closed || entry.revision !== rev || !entry.node.isConnected) return;
+            targets.set(guid, task);
+          }
+        }
+        entry.loaded = true;
         if (rows.length && !hasCaretLine(items)) this.noCaret.add(entry.key);
         else this.noCaret.delete(entry.key);
         const wasEmpty = this.empty.has(entry.key);
         const before = entry.node.getBoundingClientRect();
         const above = before.bottom <= this.edge() + readingInset;
         entry.sources = refs?.sources;
+        entry.targets = void 0;
         const native = this.nativeCounts.get(entry.key);
         if (!this.settings.backlinks) this.setBacklinks(entry, 0);
         else if (refs || native) this.setBacklinks(entry, Math.max(refs?.count || 0, native || 0));
@@ -5507,8 +5517,8 @@ ${report}
           this.layout();
           this.fill();
         }
-        if (entry.parts) this.showParts(entry, entry.parts, this.scroller.getBoundingClientRect());
-        else await this.resolveLinks(entry, rev);
+        if (entry.parts) this.showParts(entry, entry.parts, this.scroller.getBoundingClientRect(), targets);
+        else await this.resolveLinks(entry, rev, entry.rows, targets);
       } catch {
         if (!this.closed && entry.revision === rev) {
           entry.loaded = true;
@@ -5528,51 +5538,89 @@ ${report}
       } catch {
       }
     }
+    /** @param {string} guid */
+    async readTarget(guid) {
+      try {
+        return await this.plugin.data.getLineItem(guid);
+      } catch {
+        return null;
+      }
+    }
     // itemref can name a single line rather than a page. Resolve only
     // rendered links, never the linked document or its descendants.
-    /** @param {Entry} entry @param {number} rev @param {HTMLElement} [root] */
-    async resolveLinks(entry, rev, root = entry.rows) {
+    /** @param {Entry} entry @param {number} rev @param {HTMLElement} [root] @param {LineTargets} [targets] */
+    async resolveLinks(entry, rev, root = entry.rows, targets = /* @__PURE__ */ new Map()) {
       const data = this.plugin.data;
       if (!data.getLineItem) return;
-      const labels2 = /* @__PURE__ */ new Map();
-      for (const node of root.querySelectorAll("[data-cj-item]")) {
+      const nodes = [...root.querySelectorAll("[data-cj-item]")];
+      if (targets.size) {
+        const ready = /* @__PURE__ */ __name((node) => Number(targets.has(node.getAttribute("data-cj-item") || "")), "ready");
+        nodes.sort((a, b) => ready(b) - ready(a));
+      }
+      for (const node of nodes) {
         if (this.closed || entry.revision !== rev || !node.isConnected || node.ownerDocument.hidden) return;
         const guid = node.getAttribute("data-cj-item");
         if (!guid) continue;
-        let label = labels2.get(guid);
-        if (label === void 0) {
-          try {
-            const item = await data.getLineItem(guid);
-            if (this.closed || entry.revision !== rev || !node.isConnected) return;
-            label = item && (lineLabel(item, {
-              recordName: /* @__PURE__ */ __name((id) => data.getRecord(id)?.getName(), "recordName"),
-              userName: /* @__PURE__ */ __name((id) => data.getActiveUsers().find((u) => u.guid === id)?.getDisplayName(), "userName")
-            }) || item.props?.filename || item.getRecord?.()?.getName());
-          } catch {
-          }
-          if (!label) label = "Unavailable reference";
-          labels2.set(guid, label);
+        const row = (
+          /** @type {HTMLElement|null} */
+          node.closest(".cj-line")
+        );
+        const occurrence = row?.dataset.cjRef;
+        if (occurrence) (entry.targets ??= /* @__PURE__ */ new Set()).add(guid);
+        if (!targets.has(guid)) {
+          const item2 = await this.readTarget(guid);
+          if (this.closed || entry.revision !== rev || !node.isConnected || node.ownerDocument.hidden) return;
+          targets.set(guid, item2);
         }
-        const row = node.closest(".cj-line");
+        const item = targets.get(guid);
         const before = row?.getBoundingClientRect();
-        node.replaceWith(reference(guid, label));
-        if (row && before?.height && before.bottom <= this.edge()) {
-          this.scroller.scrollTop += row.getBoundingClientRect().bottom - before.bottom;
+        let rendered = row;
+        if (row && occurrence && item?.type === "task") {
+          const depth = Number(row.style.getPropertyValue("--cj-depth"));
+          rendered = this.row(entry, item, depth, 1, false, occurrence);
+          row.replaceWith(rendered);
+        } else {
+          const label = item && (lineLabel(item, {
+            recordName: /* @__PURE__ */ __name((id) => data.getRecord(id)?.getName(), "recordName"),
+            userName: /* @__PURE__ */ __name((id) => data.getActiveUsers().find((u) => u.guid === id)?.getDisplayName(), "userName")
+          }) || item.props?.filename || item.getRecord?.()?.getName());
+          node.replaceWith(label ? reference(guid, label) : "Unavailable reference");
+        }
+        if (rendered && before?.height && before.bottom <= this.edge()) {
+          this.scroller.scrollTop += rendered.getBoundingClientRect().bottom - before.bottom;
         }
       }
     }
-    /** @param {Entry} entry @param {PluginLineItem} line @param {number} depth @param {number} [number] @param {boolean} [branch] */
-    row(entry, line, depth, number = 1, branch = false) {
+    /** @param {string} guid */
+    async openSource(guid) {
+      try {
+        const panel2 = this.plugin.ui.getPanels().find((p) => p.getElement() === this.editor);
+        if (!panel2 || await panel2.navigateTo({
+          type: "edit_panel",
+          rootId: null,
+          subId: null,
+          workspaceGuid: this.plugin.getWorkspaceGuid(),
+          itemGuid: guid,
+          highlight: true
+        }) === false) throw new Error();
+      } catch {
+        this.warn("Could not open the original task");
+      }
+    }
+    /** @param {Entry} entry @param {PluginLineItem} line @param {number} depth @param {number} [number] @param {boolean} [branch] @param {string} [occurrence] @returns {HTMLElement} */
+    row(entry, line, depth, number = 1, branch = false, occurrence) {
       const row = h("div", { class: line.type === "text" ? "cj-line" : "cj-line cj-" + line.type });
       row.style.setProperty("--cj-depth", String(Math.min(depth, 12)));
-      const { guid, type } = line;
+      const { type } = line;
+      const guid = occurrence || line.guid;
+      if ((type === "ref" || type === "text") && line.props?.itemref && !line.segments.length) row.dataset.cjRef = guid;
       if (String(type) === "hr") {
         row.classList.add("listitem-hr");
         row.append(h("div", { class: "line-div hr-divider" }, h("hr")));
         return row;
       }
       const task = type === "task";
-      const linked = line.segments.some((s) => s.type === "link" || s.type === "linkobj");
+      const linked = !!occurrence || line.segments.some((s) => s.type === "link" || s.type === "linkobj");
       const control = linked ? "div" : "button";
       const content = h(task ? control : "span", {
         class: task ? "cj-text cj-text-content line-div" : "cj-text-content line-div"
@@ -5613,6 +5661,26 @@ ${report}
           }
         });
         row.append(h("label", { class: "cj-check line-check-div" }, box));
+        if (occurrence) {
+          row.classList.add("listitem-ref");
+          const source = h("line-button", {
+            class: "lineitem-lineref clickable ti ti-arrow-up-right",
+            role: "link",
+            tabindex: 0,
+            "aria-label": "Open original task",
+            dataset: { guid: line.guid },
+            onClick: /* @__PURE__ */ __name((e) => {
+              e.stopPropagation();
+              void this.openSource(line.guid);
+            }, "onClick"),
+            onKeyDown: /* @__PURE__ */ __name((e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              source.click();
+            }, "onKeyDown")
+          });
+          content.append(source);
+        }
       } else if (line.type === "ulist") {
         row.append(h(
           "span",
@@ -6116,7 +6184,7 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.1.2";
+  var PLUGIN_VERSION = "1.1.3";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";
@@ -6201,8 +6269,8 @@ ${report}
         })
       );
       const changed = /* @__PURE__ */ __name((e) => {
-        const linkSource = this.settings.backlinks && e.lineItemGuid;
-        const segments = linkSource && "getSegments" in e ? e.getSegments() : null;
+        const linkSource = e.lineItemGuid;
+        const segments = this.settings.backlinks && linkSource && "getSegments" in e ? e.getSegments() : null;
         for (const { feed } of this.panes.values()) {
           if (e.recordGuid) feed?.refresh(e.recordGuid);
           if (linkSource) feed?.refreshLinks(linkSource, segments || []);
