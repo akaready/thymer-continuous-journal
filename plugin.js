@@ -3981,6 +3981,71 @@ ${report}
   }
   __name(placeCaretAtLineOffset, "placeCaretAtLineOffset");
 
+  // ../../shared/line-segments.js
+  function segmentDisplayText(seg) {
+    if (!seg) return "";
+    const t = seg.text;
+    if (typeof t === "string") return t;
+    if (t && typeof t === "object") {
+      if (typeof t.title === "string" && t.title) return t.title;
+      if (typeof t.link === "string") return t.link;
+      if (typeof t.text === "string") return t.text;
+    }
+    return "";
+  }
+  __name(segmentDisplayText, "segmentDisplayText");
+  function safeString(fn) {
+    try {
+      const v = fn();
+      return typeof v === "string" ? v : "";
+    } catch {
+      return "";
+    }
+  }
+  __name(safeString, "safeString");
+  function datetimeLabel(value) {
+    if (typeof value === "string") return value;
+    if (!value || typeof value !== "object") return "";
+    if (typeof value.formatted === "string" && value.formatted) return value.formatted;
+    const day = /* @__PURE__ */ __name((d) => {
+      const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(d || ""));
+      if (!m) return "";
+      const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      if (Number.isNaN(date.getTime())) return "";
+      const opts = (
+        /** @type {Intl.DateTimeFormatOptions} */
+        { month: "short", day: "numeric" }
+      );
+      if (date.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear()) opts.year = "numeric";
+      return date.toLocaleDateString(void 0, opts);
+    }, "day");
+    const start = day(value.d);
+    const end = value.r && typeof value.r === "object" ? day(value.r.d) : "";
+    return start && end && end !== start ? `${start} \u2013 ${end}` : start;
+  }
+  __name(datetimeLabel, "datetimeLabel");
+  function segmentLabel(seg, resolve = {}) {
+    if (!seg) return "";
+    const t = seg.text;
+    if (seg.type === "ref") {
+      const title = t && typeof t === "object" && typeof t.title === "string" ? t.title : "";
+      if (title) return title;
+      const guid = typeof t === "string" ? t : t && typeof t.guid === "string" ? t.guid : "";
+      const { recordName } = resolve;
+      return guid && recordName ? safeString(() => recordName(guid)) : "";
+    }
+    if (seg.type === "mention") {
+      const guid = typeof t === "string" ? t : t && typeof t.guid === "string" ? t.guid : "";
+      const { userName } = resolve;
+      const name2 = guid && userName ? safeString(() => userName(guid)) : "";
+      return name2 ? `@${name2}` : "";
+    }
+    if (seg.type === "datetime") return datetimeLabel(t);
+    if (seg.type === "icon") return "";
+    return segmentDisplayText(seg);
+  }
+  __name(segmentLabel, "segmentLabel");
+
   // journal.js
   function dayNumber(d) {
     return d.getFullYear() * 1e4 + (d.getMonth() + 1) * 100 + d.getDate();
@@ -4120,86 +4185,37 @@ ${report}
       children.set(item.parent_guid, group);
     }
     const result = [];
+    let written = false;
     const seen = /* @__PURE__ */ new Set();
     function walk(line, depth) {
       if (seen.has(line.guid)) return;
       seen.add(line.guid);
       const blank = line.type === "text" && !line.props?.itemref && line.segments.every((s) => s.type === "text" && typeof s.text === "string" && !s.text.trim());
-      if (line.type !== "empty" && !blank) result.push({ line, depth });
+      if (line.type !== "empty") {
+        result.push({ line, depth });
+        if (!blank) written = true;
+      }
       const indent = line.type === "heading" ? depth : depth + 1;
       for (const child of line.children || []) walk(child, indent);
       for (const child of children.get(line.guid) || []) walk(child, indent);
     }
     __name(walk, "walk");
     for (const item of items) if (!item.parent_guid || !lines.has(item.parent_guid)) walk(item, 0);
-    return result;
+    return written ? result : [];
   }
   __name(outline, "outline");
-
-  // ../../shared/line-segments.js
-  function segmentDisplayText(seg) {
-    if (!seg) return "";
-    const t = seg.text;
-    if (typeof t === "string") return t;
-    if (t && typeof t === "object") {
-      if (typeof t.title === "string" && t.title) return t.title;
-      if (typeof t.link === "string") return t.link;
-      if (typeof t.text === "string") return t.text;
-    }
-    return "";
+  function journalTimestamp(value) {
+    if (!value || typeof value !== "object" || value.formatted) return datetimeLabel(value);
+    const time = /* @__PURE__ */ __name((part) => {
+      const match = /^(\d\d)(\d\d)(\d\d)?$/.exec(part?.t?.t ?? part?.t ?? "");
+      if (!match) return "";
+      return match[1] + ":" + match[2] + (match[3] && match[3] !== "00" ? ":" + match[3] : "");
+    }, "time");
+    const start = [datetimeLabel({ d: value.d }), time(value)].filter(Boolean).join(" ");
+    const end = [value.r?.d !== value.d && datetimeLabel({ d: value.r?.d }), time(value.r)].filter(Boolean).join(" ");
+    return start && end ? start + " \u2014 " + end : start || end;
   }
-  __name(segmentDisplayText, "segmentDisplayText");
-  function safeString(fn) {
-    try {
-      const v = fn();
-      return typeof v === "string" ? v : "";
-    } catch {
-      return "";
-    }
-  }
-  __name(safeString, "safeString");
-  function datetimeLabel(value) {
-    if (typeof value === "string") return value;
-    if (!value || typeof value !== "object") return "";
-    if (typeof value.formatted === "string" && value.formatted) return value.formatted;
-    const day = /* @__PURE__ */ __name((d) => {
-      const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(d || ""));
-      if (!m) return "";
-      const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-      if (Number.isNaN(date.getTime())) return "";
-      const opts = (
-        /** @type {Intl.DateTimeFormatOptions} */
-        { month: "short", day: "numeric" }
-      );
-      if (date.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear()) opts.year = "numeric";
-      return date.toLocaleDateString(void 0, opts);
-    }, "day");
-    const start = day(value.d);
-    const end = value.r && typeof value.r === "object" ? day(value.r.d) : "";
-    return start && end && end !== start ? `${start} \u2013 ${end}` : start;
-  }
-  __name(datetimeLabel, "datetimeLabel");
-  function segmentLabel(seg, resolve = {}) {
-    if (!seg) return "";
-    const t = seg.text;
-    if (seg.type === "ref") {
-      const title = t && typeof t === "object" && typeof t.title === "string" ? t.title : "";
-      if (title) return title;
-      const guid = typeof t === "string" ? t : t && typeof t.guid === "string" ? t.guid : "";
-      const { recordName } = resolve;
-      return guid && recordName ? safeString(() => recordName(guid)) : "";
-    }
-    if (seg.type === "mention") {
-      const guid = typeof t === "string" ? t : t && typeof t.guid === "string" ? t.guid : "";
-      const { userName } = resolve;
-      const name2 = guid && userName ? safeString(() => userName(guid)) : "";
-      return name2 ? `@${name2}` : "";
-    }
-    if (seg.type === "datetime") return datetimeLabel(t);
-    if (seg.type === "icon") return "";
-    return segmentDisplayText(seg);
-  }
-  __name(segmentLabel, "segmentLabel");
+  __name(journalTimestamp, "journalTimestamp");
 
   // ../../shared/inline-refs.js
   var INLINE_PREVIEW_CLASS = "tps-inline-preview";
@@ -4402,6 +4418,7 @@ ${report}
   var batch = 28;
   var nearEdge = 500;
   var releaseEvents = ["wheel", "pointerdown", "touchmove", "keydown"];
+  var backlinkSelector = ":scope > .backrefs-footer .references-toggle";
   var taskStates = { waiting: "blocked", discuss: "question", billable: "dollar", important: "exclaim" };
   function clickOffset(e) {
     const pos = textPositionAtPoint(e.clientX, e.clientY);
@@ -4437,7 +4454,13 @@ ${report}
       userName: /* @__PURE__ */ __name((id) => data.getActiveUsers().find((u) => u.guid === id)?.getDisplayName(), "userName")
     };
     const text = line.segments.map((s) => {
-      const value = segmentLabel(s, resolve);
+      const value = s.type === "datetime" ? journalTimestamp(s.text) : segmentLabel(s, resolve);
+      if (value && (s.type === "link" || s.type === "linkobj")) {
+        const url = typeof s.text === "string" ? s.text : s.text?.link;
+        if (typeof url === "string" && /^(https?:\/\/|mailto:)/i.test(url)) {
+          return h("a", { class: "lineitem-" + s.type, href: url, target: "_blank", rel: "noopener noreferrer" }, value);
+        }
+      }
       if (s.type === "ref") {
         const guid = typeof s.text === "string" ? s.text : s.text?.guid;
         return reference(guid, value || "\u2197");
@@ -4452,6 +4475,7 @@ ${report}
     if (typeof name2 === "string" && name2) return name2;
     const ref = line.props?.itemref;
     if (typeof ref === "string" && ref) return reference(ref, resolve.recordName(ref) || "Linked item");
+    if (line.type === "text") return "\xA0";
     return line.type === "query" ? "Live query" : line.type[0].toUpperCase() + line.type.slice(1);
   }
   __name(renderText, "renderText");
@@ -4508,6 +4532,10 @@ ${report}
     empty = /* @__PURE__ */ new Set();
     /** @type {Set<number>} */
     noCaret = /* @__PURE__ */ new Set();
+    // Thymer can report a larger count than the SDK. Remember that total
+    // across windowing, without storing linked text or double-counting.
+    /** @type {Map<number, number>} */
+    nativeCounts = /* @__PURE__ */ new Map();
     /**
      * @param {AppPlugin} plugin
      * @param {HTMLElement} scroller
@@ -4535,13 +4563,13 @@ ${report}
     guardTaps(group) {
       let pressed;
       group.addEventListener("pointerdown", (event) => {
-        pressed = event.pointerType === "touch" ? group.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest("button, label") ?? null : void 0;
+        pressed = event.pointerType === "touch" ? group.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest("button, label, a, .cj-text") ?? null : void 0;
       }, { passive: true });
       group.addEventListener("click", (event) => {
         const start = pressed;
         pressed = void 0;
         if (start === void 0 || !event.detail || !(event.target instanceof Element)) return;
-        if (start !== event.target.closest("button, label")) {
+        if (start !== event.target.closest("button, label, a, .cj-text")) {
           event.preventDefault();
           event.stopPropagation();
         }
@@ -4942,6 +4970,48 @@ ${report}
     isExpanded(key) {
       return this.expansion.get(key) ?? (this.settings.compactCollapsed && this.records.has(key) && !this.empty.has(key));
     }
+    /** @param {Entry} entry @param {number} count */
+    setBacklinks(entry, count) {
+      if (entry.refCount === count) return;
+      entry.refCount = count;
+      if (!count) {
+        entry.footer?.remove();
+        entry.footer = void 0;
+        return;
+      }
+      const label = count === 1 ? "1 backlink" : count + " backlinks";
+      const button = h("button", {
+        type: "button",
+        class: "lineitem-backlink-pill references-toggle button-none tooltip",
+        "aria-label": label,
+        "data-tooltip": label,
+        "data-backlink-count": count,
+        onClick: /* @__PURE__ */ __name(() => this.open(entry, { backlinksY: button.getBoundingClientRect().top }), "onClick")
+      }, h("span", null, String(count)));
+      const footer = h(
+        "div",
+        { class: "backrefs-footer cj-backlinks" },
+        h("div", { class: "references-header flex-vcenter" }, button)
+      );
+      entry.footer?.replaceWith(footer);
+      entry.footer = footer;
+    }
+    /** @param {Entry} entry */
+    rememberFooter(entry) {
+      const button = this.editor.querySelector(backlinkSelector);
+      if (!button) {
+        if (this.editor.querySelector(":scope > .backrefs-footer:empty:not(.references-summary-pending)")) {
+          this.nativeCounts.delete(entry.key);
+        }
+        return;
+      }
+      const count = Number(button?.getAttribute("data-backlink-count") || button?.querySelector(".id--references-count")?.textContent);
+      if (!Number.isInteger(count) || count < 1) return;
+      if (entry.refCount !== count) this.nativeCounts.set(entry.key, count);
+      this.empty.delete(entry.key);
+      this.setBacklinks(entry, count);
+      if (entry.footer && !entry.footer.parentElement) entry.rows.append(entry.footer);
+    }
     /** @param {Entry} entry */
     toggle(entry) {
       const cursor = this.dateCursor?.entry === entry ? this.dateCursor : void 0;
@@ -4955,7 +5025,10 @@ ${report}
       const y = anchor.header.getBoundingClientRect().top;
       const active = entry === this.find(this.record);
       this.expansion.set(entry.key, false);
-      if (active) this.collapsed = true;
+      if (active) {
+        this.rememberFooter(entry);
+        this.collapsed = true;
+      }
       this.interacted = true;
       this.release();
       this.layout(false);
@@ -4964,12 +5037,14 @@ ${report}
       if (anchor === entry) this.focusDate(entry, cursor?.x ?? entry.header.getBoundingClientRect().left);
       else this.fill();
     }
-    /** @param {Entry} entry @param {Pick<Destination,'line'|'offset'|'y'|'move'>} [point] */
+    /** @param {Entry} entry @param {Pick<Destination,'line'|'offset'|'y'|'move'|'backlinksY'>} [point] */
     open(entry, point) {
       this.clearDateCursor();
       if (document.activeElement === this.fold) this.fold.blur();
       const dest = { ...this.destination(entry), titleY: entry.header.getBoundingClientRect().top, ...point };
       const switching = dest.guid !== this.record.guid;
+      const previous = switching && !this.collapsed && this.find(this.record);
+      if (previous) this.rememberFooter(previous);
       this.interacted = true;
       this.collapsed = switching;
       if (!switching) this.expansion.set(entry.key, true);
@@ -5001,18 +5076,20 @@ ${report}
       const start = performance.now();
       let titleY = dest?.titleY;
       const previews = active.rows.querySelectorAll(".cj-image img").length;
-      let waiting = !this.collapsed && dest?.titleY !== void 0 && !!active.rows.querySelector(".cj-image");
+      const imagesExpected = !!active.rows.querySelector(".cj-image");
+      let waiting = !this.collapsed && dest?.titleY !== void 0 && (!!active.footer || imagesExpected);
       let placed = false;
       const adjust = /* @__PURE__ */ __name(() => {
         const elapsed = performance.now() - start;
         if (this.closed || !this.editor.isConnected || elapsed > 600) return this.release();
         if (waiting) {
-          const images = this.editor.querySelectorAll(".content-container > listview-editor .listitem-image");
+          const images = imagesExpected ? this.editor.querySelectorAll(".content-container > listview-editor .listitem-image") : [];
           const ready = [...images].filter((row2) => {
             const img = row2.querySelector("img");
             return img?.complete && img.naturalWidth && img.getBoundingClientRect().height;
           });
-          waiting = previews ? elapsed < 500 && ready.length < previews : elapsed < 150 && (!images.length || [...images].some((img) => !img.getBoundingClientRect().height));
+          const pendingImage = previews ? ready.length < previews : imagesExpected && elapsed < 150 && (!images.length || [...images].some((img) => !img.getBoundingClientRect().height));
+          waiting = elapsed < 500 && (pendingImage || !!active.footer && !this.editor.querySelector(backlinkSelector));
           this.scroller.classList.toggle("cj-opening", waiting);
         }
         const row = !waiting && dest?.line && this.editor.querySelector('.content-container > listview-editor .listitem[data-guid="' + CSS.escape(dest.line) + '"]');
@@ -5033,6 +5110,19 @@ ${report}
             });
             return;
           }
+        }
+        if (!waiting && !placed && dest?.backlinksY !== void 0) {
+          const button = (
+            /** @type {HTMLElement|null} */
+            this.editor.querySelector(backlinkSelector)
+          );
+          if (button?.getClientRects().length) {
+            placed = true;
+            this.scroller.scrollTop += button.getBoundingClientRect().top - dest.backlinksY;
+            if (!button.closest(".backrefs-expanded") && button.getAttribute("aria-expanded") !== "true") button.click();
+            return;
+          }
+          this.warn("Backlinks are unavailable for this day");
         }
         if (waiting || elapsed < ((dest?.line || dest?.move) && !placed ? 500 : 100)) {
           this.cursorFrame = window.requestAnimationFrame(adjust);
@@ -5129,28 +5219,59 @@ ${report}
         this.fill();
       }
     }
+    // Source lines can change in another panel. Only re-read the dates
+    // the line pointed to before the edit or points to now.
+    /** @param {string} source @param {PluginLineItemSegment[]} segments */
+    refreshLinks(source, segments) {
+      const targets = /* @__PURE__ */ new Set();
+      for (const seg of segments) {
+        if (seg.type !== "ref") continue;
+        const guid = typeof seg.text === "string" ? seg.text : seg.text?.guid;
+        if (guid) targets.add(guid);
+      }
+      for (const entry of this.days) {
+        if (!entry.sources?.has(source)) continue;
+        const target = this.records.get(entry.key);
+        if (target) targets.add(target.guid);
+      }
+      for (const guid of targets) this.refresh(guid);
+    }
     /** @param {Entry} entry */
     async populate(entry) {
       const record = this.records.get(entry.key);
       if (!record) return;
       const rev = ++entry.revision;
       try {
-        const items = await record.getLineItems(false);
+        const [items, refs] = await Promise.all([
+          record.getLineItems(false),
+          this.backlinks(record)
+        ]);
         if (this.closed || entry.revision !== rev || !entry.node.isConnected) return;
         const rows = outline(items);
         if (rows.length && !hasCaretLine(items)) this.noCaret.add(entry.key);
         else this.noCaret.delete(entry.key);
         const wasEmpty = this.empty.has(entry.key);
-        if (!rows.length) this.empty.add(entry.key);
-        else this.empty.delete(entry.key);
         const before = entry.node.getBoundingClientRect();
         const above = before.bottom <= this.edge() + readingInset;
-        const next = rows.map(({ line, depth }) => this.row(entry, line, depth));
+        if (refs) entry.sources = refs.sources;
+        const native = this.nativeCounts.get(entry.key);
+        if (refs || native) this.setBacklinks(entry, Math.max(refs?.count || 0, native || 0));
+        const blank = !rows.length && !entry.footer;
+        if (blank) this.empty.add(entry.key);
+        else this.empty.delete(entry.key);
+        const numbers = [];
+        const next = rows.map(({ line, depth }) => {
+          numbers.length = depth + 1;
+          numbers[depth] = line.type === "olist" ? (numbers[depth] || 0) + 1 : 0;
+          return this.row(entry, line, depth, numbers[depth]);
+        });
+        if (!rows.length && entry.footer) next.push(h("div", { class: "cj-blank-line", "aria-hidden": "true" }));
+        if (entry.footer) next.push(entry.footer);
         this.images.forget(entry.rows);
         entry.rows.replaceChildren(...next);
         this.syncDay(entry);
         if (above) this.scroller.scrollTop += entry.node.getBoundingClientRect().height - before.height;
-        if (wasEmpty !== !rows.length) {
+        if (wasEmpty !== blank) {
           this.layout();
           this.fill();
         }
@@ -5158,12 +5279,26 @@ ${report}
         if (!this.closed && entry.revision === rev) this.warn("Could not load " + dateFormat.format(entry.date));
       }
     }
-    /** @param {Entry} entry @param {PluginLineItem} line @param {number} depth */
-    row(entry, line, depth) {
+    /** @param {PluginRecord} record */
+    async backlinks(record) {
+      try {
+        if (record.getBackReferences) {
+          const refs = await record.getBackReferences();
+          const sources = new Set(refs.flatMap((ref) => ref.lineItemGuid ? [ref.lineItemGuid] : []));
+          return { count: refs.length, sources };
+        }
+        if (record.getBackReferenceRecords) return { count: (await record.getBackReferenceRecords()).length, sources: void 0 };
+      } catch {
+      }
+    }
+    /** @param {Entry} entry @param {PluginLineItem} line @param {number} depth @param {number} [number] */
+    row(entry, line, depth, number = 1) {
       const row = h("div", { class: line.type === "text" ? "cj-line" : "cj-line cj-" + line.type });
       row.style.setProperty("--cj-depth", String(Math.min(depth, 12)));
       const task = line.type === "task";
-      const content = h(task ? "button" : "span", {
+      const linked = line.segments.some((s) => s.type === "link" || s.type === "linkobj");
+      const control = linked ? "div" : "button";
+      const content = h(task ? control : "span", {
         class: task ? "cj-text cj-text-content line-div" : "cj-text-content line-div"
       }, renderText(line, this.plugin.data));
       if (line.type === "task") {
@@ -5194,7 +5329,12 @@ ${report}
           h("span", { class: "line-chrome-ulist-dot" })
         ));
       } else if (line.type === "olist") {
-        row.append(h("span", { "aria-hidden": "true" }, "\u2023"));
+        const counter = "list-depth-" + Math.min(depth + 1, 4);
+        row.append(h("span", {
+          class: "line-chrome-olist " + counter,
+          "aria-hidden": "true",
+          style: { counterSet: counter + " " + (number - 1) }
+        }));
       }
       if (line.type === "heading") {
         row.classList.add("listitem-heading");
@@ -5203,13 +5343,24 @@ ${report}
       if (line.type === "image" && this.settings.images) {
         this.images.watch(content, line, entry === this.find(this.record));
       }
-      const button = task ? content : h("button", { class: line.type === "text" ? "cj-text listitem-text" : "cj-text" }, content);
-      button.type = "button";
-      button.onclick = (e) => this.open(entry, line.type === "image" ? {} : {
-        line: line.guid,
-        offset: clickOffset(e),
-        y: content.getBoundingClientRect().top
-      });
+      const button = task ? content : h(control, { class: line.type === "text" ? "cj-text listitem-text" : "cj-text" }, content);
+      if (linked) {
+        button.tabIndex = 0;
+        button.onkeydown = (event) => {
+          if (event.target === button && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            button.click();
+          }
+        };
+      } else button.type = "button";
+      button.onclick = (e) => {
+        if (e.target instanceof Element && e.target.closest("a[href]")) return;
+        this.open(entry, line.type === "image" ? {} : {
+          line: line.guid,
+          offset: clickOffset(e),
+          y: content.getBoundingClientRect().top
+        });
+      };
       row.append(button);
       return row;
     }
@@ -5413,6 +5564,7 @@ ${report}
 	display: flow-root;
 	color: var(--text-default);
 	font-size: var(--cj-font-size, 16px);
+	line-height: var(--cj-line-height, var(--ed-line-height, 26px));
 }
 .plg-continuous-journal .cj-day { display: flow-root; padding-top: 24px; }
 .plg-continuous-journal .cj-rows {
@@ -5435,7 +5587,8 @@ ${report}
 .plg-continuous-journal:not(.cj-preview, .cj-opening) > .cj-newer:has(+ .panel-body .content-container > listview-editor .listitem) > .cj-day:last-child > .cj-rows {
 	display: none;
 }
-.plg-continuous-journal .cj-days button {
+.plg-continuous-journal .cj-days button:not(:where(.references-toggle)),
+.plg-continuous-journal .cj-days .cj-text[tabindex] {
 	scroll-margin-block-start: var(--cj-inset);
 	font: inherit;
 	text-align: start;
@@ -5446,6 +5599,13 @@ ${report}
 	cursor: pointer;
 	padding: 0;
 }
+.plg-continuous-journal .cj-backlinks {
+	position: relative;
+	top: calc(0px - var(--cj-list-top, 0px));
+	line-height: normal;
+}
+.plg-continuous-journal .cj-backlinks .references-header { display: flex; align-items: center; }
+.plg-continuous-journal .cj-text a[href] { cursor: pointer; }
 .plg-continuous-journal .cj-days .cj-day-title {
 	display: block;
 	width: 100%;
@@ -5472,15 +5632,15 @@ ${report}
 .plg-continuous-journal .cj-days .cj-blank-line {
 	display: block;
 	width: 100%;
-	height: var(--cj-line-height, 26px);
+	height: var(--cj-line-height, var(--ed-line-height, 26px));
 	cursor: text;
 }
 .plg-continuous-journal .cj-line {
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
-	line-height: var(--cj-line-height, 26px);
-	margin-inline-start: min(calc(var(--cj-depth) * 1.4em), 45%);
+	line-height: var(--cj-line-height, var(--ed-line-height, 26px));
+	margin-inline-start: min(calc(var(--cj-depth) * 30px), 45%);
 }
 .plg-continuous-journal .cj-line .cj-text {
 	white-space: pre-wrap;
@@ -5491,7 +5651,7 @@ ${report}
 	cursor: text;
 }
 .plg-continuous-journal .cj-text-content { display: block; }
-.plg-continuous-journal :is(.cj-ulist, .cj-task) { align-items: flex-start; gap: 0; }
+.plg-continuous-journal :is(.cj-ulist, .cj-olist, .cj-task) { align-items: flex-start; gap: 0; }
 .plg-continuous-journal .cj-image .cj-text-content { margin: 0; }
 .plg-continuous-journal .cj-image .cj-text { cursor: pointer; }
 .plg-continuous-journal .cj-image img {
@@ -5596,20 +5756,20 @@ ${report}
 	.plg-continuous-journal .cj-days .cj-day { padding-top: 12px; }
 	.plg-continuous-journal .cj-days .cj-compact { padding-top: 0; }
 	.plg-continuous-journal .cj-days .cj-day-title,
-	.plg-continuous-journal .cj-days .cj-compact .cj-day-title,
-	.plg-continuous-journal .cj-line:only-child .cj-text {
+	.plg-continuous-journal .cj-days .cj-compact .cj-day-title {
 		min-height: 44px;
 		margin-bottom: 0;
 		touch-action: manipulation;
-	}
-	.plg-continuous-journal .cj-task .cj-check {
-		margin-top: calc((44px - var(--ed-checkbox-size, 16px)) / 2);
 	}
 	.plg-continuous-journal .cj-task .cj-check input {
 		inset: 50% -1ch auto auto;
 		transform: translateY(-50%);
 	}
-	.plg-continuous-journal .cj-task .cj-text { min-height: 44px; }
+	/* Keep the full touch target for a lone checkbox. Consecutive tasks
+	   share a boundary so a tap cannot toggle its neighbour. */
+	.plg-continuous-journal :is(.cj-task + .cj-task, .cj-task:has(+ .cj-task)) .cj-check input {
+		min-height: var(--cj-line-height, var(--ed-line-height, 26px));
+	}
 	.plg-continuous-journal-settings :is(.tps-opt, .tps-tab, .tps-key-chip, .tps-key-clear, .tps-num-reset) {
 		min-height: 44px;
 		align-items: center;
@@ -5627,7 +5787,7 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.0.0";
+  var PLUGIN_VERSION = "1.0.2";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";
@@ -5705,8 +5865,11 @@ ${report}
         })
       );
       const changed = /* @__PURE__ */ __name((e) => {
-        if (!e.recordGuid) return;
-        for (const { feed } of this.panes.values()) void feed?.refresh(e.recordGuid);
+        const segments = "getSegments" in e ? e.getSegments() : null;
+        for (const { feed } of this.panes.values()) {
+          if (e.recordGuid) feed?.refresh(e.recordGuid);
+          if (e.lineItemGuid) feed?.refreshLinks(e.lineItemGuid, segments || []);
+        }
       }, "changed");
       this.handlers.push(this.events.on("record.created", changed), this.events.on("lineitem.deleted", changed));
       for (
@@ -5732,7 +5895,7 @@ ${report}
     }
     /** @param {Event} event */
     inControl(event) {
-      return event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, .tps-panel, .sidebar, [role="textbox"]')) || modalOpen() || document.querySelector(".tps-key-chip[data-capturing]");
+      return event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, .tps-panel, .sidebar, [role="textbox"], .cj-text[tabindex], .cj-text a[href]')) || modalOpen() || document.querySelector(".tps-key-chip[data-capturing]");
     }
     // Thymer routes input through a keyboard sink outside the editor DOM.
     // In preview mode focus belongs to the date, never the hidden caret.
