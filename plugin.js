@@ -4145,6 +4145,7 @@ ${report}
     escapeToCollapse: true,
     writingSpace: false,
     spacePx: 50,
+    hoverRows: false,
     rangeMenu: true,
     limitPast: false,
     limitFuture: false,
@@ -4194,17 +4195,18 @@ ${report}
       ) {
         if (eventMatchesCombo(event, binding(settings, action))) return action;
       }
+      if (settings.today === "default" && eventMatchesCombo(event, "Ctrl+J")) return "today";
     }
     return null;
   }
   __name(shortcut, "shortcut");
-  function upcomingCommand(event) {
+  function foldCommand(event) {
     if (event.defaultPrevented || event.isComposing) return;
     if (["Enter", "Space", "Meta+/", "Ctrl+/"].some((key) => eventMatchesCombo(event, key))) return "toggle";
-    if (eventMatchesCombo(event, "ArrowLeft")) return "fold";
-    if (eventMatchesCombo(event, "ArrowRight")) return "unfold";
+    if (["ArrowLeft", "Meta+ArrowUp", "Ctrl+ArrowUp"].some((key) => eventMatchesCombo(event, key))) return "fold";
+    if (["ArrowRight", "Meta+ArrowDown", "Ctrl+ArrowDown"].some((key) => eventMatchesCombo(event, key))) return "unfold";
   }
-  __name(upcomingCommand, "upcomingCommand");
+  __name(foldCommand, "foldCommand");
   function adjacentDates(edge, direction, count) {
     return Array.from({ length: count }, (_, i) => new Date(edge.getFullYear(), edge.getMonth(), edge.getDate() + direction * (i + 1), 12));
   }
@@ -4269,8 +4271,17 @@ ${report}
     return Math.max(0, lo - 1);
   }
   __name(readingIndex, "readingIndex");
+  function isLayout(line) {
+    return line.type === "block" && !line.props?.itemref && (line.props?.block_style || line.getBlockStyle?.()) === "row";
+  }
+  __name(isLayout, "isLayout");
   function outline(items, expanded = /* @__PURE__ */ new Set()) {
     const ids = new Set(items.map((item) => item.guid));
+    const layouts = new Set(items.filter(isLayout).map((item) => item.guid));
+    const containers = new Set(layouts);
+    for (const item of items) {
+      if (item.parent_guid && layouts.has(item.parent_guid) && item.type === "block") containers.add(item.guid);
+    }
     const parents = /* @__PURE__ */ new Set();
     const children = /* @__PURE__ */ new Map();
     const roots = [];
@@ -4281,31 +4292,43 @@ ${report}
         continue;
       }
       parents.add(parent);
-      if (!expanded.has(parent)) continue;
+      if (!expanded.has(parent) && !containers.has(parent)) continue;
       const group = children.get(parent) || [];
       group.push(item);
       children.set(parent, group);
     }
+    const childrenOf = /* @__PURE__ */ __name((item) => children.get(item.guid) || (!parents.has(item.guid) ? item.children : null), "childrenOf");
     const result = [];
     let written = false;
     const seen = /* @__PURE__ */ new Set();
-    const stack = roots.reverse().map((line) => ({ line, depth: 0 }));
+    const stack = roots.reverse().map((line) => ({ line, depth: 0, output: result }));
     while (stack.length) {
       const item = stack.pop();
       if (!item) break;
-      const { line, depth } = item;
+      const { line, depth, output } = item;
       if (seen.has(line.guid)) continue;
       seen.add(line.guid);
       const linked = line.props?.itemref || line.type === "transclusion" || line.type === "query" || line.type === "ref";
-      const nested = linked ? null : children.get(line.guid) || (!parents.has(line.guid) ? line.children : null);
+      const nested = linked ? null : childrenOf(line);
+      if (nested?.length && isLayout(line)) {
+        const columns = nested.map(() => []);
+        output.push({ line, depth, branch: false, columns });
+        written = true;
+        for (let i = nested.length - 1; i >= 0; i--) {
+          const col = nested[i];
+          const lines = col.type === "block" && !col.props?.itemref && !isLayout(col) ? childrenOf(col) || [] : [col];
+          for (let j = lines.length - 1; j >= 0; j--) stack.push({ line: lines[j], depth: 0, output: columns[i] });
+        }
+        continue;
+      }
       const branch = !linked && (parents.has(line.guid) || !!nested?.length);
       if (line.type !== "empty") {
-        result.push({ line, depth, branch });
+        output.push({ line, depth, branch });
         if (!written) written = !!(branch || linked || line.type !== "text" || line.segments.some((s) => s.type !== "text" || typeof s.text !== "string" || s.text.trim()));
       }
       if (!nested || !expanded.has(line.guid)) continue;
       const indent = line.type === "heading" ? depth : depth + 1;
-      for (let i = nested.length - 1; i >= 0; i--) stack.push({ line: nested[i], depth: indent });
+      for (let i = nested.length - 1; i >= 0; i--) stack.push({ line: nested[i], depth: indent, output });
     }
     return written ? result : [];
   }
@@ -4392,6 +4415,15 @@ ${report}
     return { line, top, height, left: rect.left, right: rect.right, wrapped: rect.height >= 1.5 * height };
   }
   __name(visualLine, "visualLine");
+  function revealCaret(editor, scroller, edge) {
+    const list = editor.querySelector(listSelector);
+    if (!list?.classList.contains("listview-focus")) return;
+    const caret = list.querySelector(CARET_EL_SEL)?.getBoundingClientRect();
+    if (!caret?.height) return;
+    const delta = Math.min(0, caret.top - edge - 8) || Math.max(0, caret.bottom + 8 - scroller.getBoundingClientRect().bottom);
+    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+  }
+  __name(revealCaret, "revealCaret");
   function exitColumn(editor, step) {
     const list = editor.querySelector(listSelector);
     if (!list?.classList.contains("listview-focus")) return;
@@ -4582,7 +4614,15 @@ ${report}
     };
     let stamp = 0;
     const text = line.segments.map((s) => {
-      const value = s.type === "datetime" ? stamps?.[stamp++] || journalTimestamp(s.text) : segmentLabel(s, resolve);
+      if (s.type === "datetime") {
+        const native = stamps?.[stamp++];
+        return h(
+          "span",
+          { class: native?.overdue ? "lineitem-datetime overdue" : "lineitem-datetime" },
+          native?.label || journalTimestamp(s.text)
+        );
+      }
+      const value = segmentLabel(s, resolve);
       if (value && (s.type === "link" || s.type === "linkobj")) {
         const url = typeof s.text === "string" ? s.text : s.text?.link;
         if (typeof url === "string" && /^(https?:\/\/|mailto:)/i.test(url)) {
@@ -4617,6 +4657,12 @@ ${report}
     spaceHolder = h("div", { class: "layout-margin cj-days" });
     /** @type {Destination|undefined} */
     writing;
+    /** @type {Destination|undefined} */
+    switching;
+    /** @type {Destination|undefined} */
+    queued;
+    /** @type {{node:Element, top:number}|undefined} */
+    pin;
     label = h("time", { class: "cj-date", hidden: true });
     /** @type {HTMLElement|null} */
     tabs = null;
@@ -4626,6 +4672,8 @@ ${report}
     days = [];
     /** @type {Map<number,PluginRecord>} */
     records = /* @__PURE__ */ new Map();
+    /** @type {Map<string,PluginCollectionAPI>} */
+    collections = /* @__PURE__ */ new Map();
     closed = false;
     folded = false;
     collapsed = false;
@@ -4634,9 +4682,10 @@ ${report}
     /** @type {Map<number, boolean>} */
     expansion = /* @__PURE__ */ new Map();
     get editing() {
-      return !this.collapsed && !this.dateCursor && !this.writing;
+      return !this.collapsed && !this.dateCursor && !this.writing && !this.landing;
     }
     cursorFrame = 0;
+    followUntil = 0;
     /** @type {Destination['move']} */
     landing;
     /** @type {{entry:Entry, header:HTMLElement, x:number}|undefined} */
@@ -4656,10 +4705,12 @@ ${report}
     /** @type {{width:number, node:HTMLElement, offset:number} | undefined} */
     reading;
     resize = new ResizeObserver((entries) => {
+      this.restorePin();
       if (entries.some((e) => e.target === this.scroller || e.target === this.tabs)) {
         this.attachLabel();
         this.sizeViewport();
       }
+      if (performance.now() < this.followUntil) revealCaret(this.editor, this.scroller, this.edge());
       this.updateLabel();
       this.schedulePreviews();
     });
@@ -4736,6 +4787,7 @@ ${report}
       this.mount(this.editor, this.record, destination);
       this.resize.observe(this.newer);
       this.resize.observe(this.older);
+      this.resize.observe(this.editor);
       this.resize.observe(s);
       s.addEventListener("click", this.toolbar, true);
       s.addEventListener("mousedown", this.foldPress, true);
@@ -4744,8 +4796,10 @@ ${report}
       for (const event of releaseEvents) {
         s.addEventListener(event, this.release, { capture: true, passive: true });
       }
-      const journal = (await this.plugin.data.getAllCollections()).find((c) => c.isJournalPlugin());
+      const collections = await this.plugin.data.getAllCollections();
       if (this.closed) return;
+      for (const c of collections) if (c.getGuid) this.collections.set(c.getGuid(), c);
+      const journal = collections.find((c) => c.isJournalPlugin());
       if (!journal) throw new Error("Journal unavailable");
       const records = await journal.getAllRecords();
       if (this.closed) return;
@@ -4782,14 +4836,29 @@ ${report}
     mount(editor, record, destination) {
       const body = editor.closest(".panel-body");
       if (!body) throw new Error("Journal body unavailable");
-      this.clearDateCursor();
-      this.release();
-      if (record.guid !== this.record.guid) this.collapsed = false;
-      this.editor = editor;
-      this.record = record;
+      this.restorePin();
       const details = record.getJournalDetails();
       if (!details) return;
       const key = dayNumber(details.date);
+      const queued = this.queued;
+      this.switching = this.queued = void 0;
+      if (queued && destination) {
+        if (key !== dayNumber(queued.date)) {
+          this.switching = queued;
+          this.navigate(queued);
+          return;
+        }
+        destination = queued;
+      }
+      this.clearDateCursor();
+      this.release();
+      if (destination || record.guid !== this.record.guid) this.collapsed = false;
+      if (this.editor !== editor) {
+        this.resize.unobserve(this.editor);
+        this.resize.observe(editor);
+      }
+      this.editor = editor;
+      this.record = record;
       this.expansion.set(key, !this.collapsed);
       if (this.ready && destination && !destination.guid && !this.records.has(key)) this.empty.add(key);
       this.records.set(key, record);
@@ -4812,7 +4881,8 @@ ${report}
       this.fold.remove();
       if (key === dayNumber(/* @__PURE__ */ new Date())) this.attachFold();
       if (body.previousElementSibling !== this.newer) body.before(this.newer);
-      if (body.nextElementSibling !== this.older) body.after(this.older);
+      const after = body.nextElementSibling === this.spaceHolder ? this.spaceHolder : body;
+      if (after.nextElementSibling !== this.older) after.after(this.older);
       this.layout(false);
       if (this.moreBelow && this.older.offsetHeight < s.clientHeight) {
         this.below += batch;
@@ -4912,6 +4982,7 @@ ${report}
         s.style.removeProperty("--cj-write-height");
       }
       s.classList.toggle("cj-preview", this.collapsed);
+      s.classList.toggle("cj-hover-rows", this.settings.hoverRows);
       s.classList.toggle("cj-hide-backlinks", !this.settings.backlinks);
       s.classList.toggle("cj-today", this.settings.upcoming && pivot === this.today);
       if (this.dateCursor?.header === this.fold && !this.upcomingVisible()) this.clearDateCursor();
@@ -4956,7 +5027,7 @@ ${report}
     }
     atToday() {
       const entry = this.current();
-      return entry.key === dayNumber(/* @__PURE__ */ new Date()) && Math.abs(entry.node.getBoundingClientRect().top - this.edge()) < 2;
+      return entry === this.find(this.record) && entry.key === dayNumber(/* @__PURE__ */ new Date()) && Math.abs(entry.node.getBoundingClientRect().top - this.edge()) < 2;
     }
     /** @param {'previous'|'next'|'today'} action */
     jump(action) {
@@ -4969,15 +5040,23 @@ ${report}
       const current = this.current();
       const step = (action === "previous" ? 1 : -1) * (this.settings.oldestFirst ? -1 : 1);
       const target = action === "today" ? this.days.find((d) => d.key === today) : this.days[this.days.indexOf(current) + step];
+      const move = (
+        /** @type {import('./navigation.js').Move} */
+        { step: -1, x: Infinity }
+      );
       if (!target) {
         if (action === "today") {
           const date = /* @__PURE__ */ new Date();
-          this.navigate({ date, guid: this.records.get(dayNumber(date))?.guid });
+          this.navigate({ date, guid: this.records.get(today)?.guid, move });
         }
         return;
       }
       this.release();
       this.scroller.scrollTop += target.node.getBoundingClientRect().top - this.edge();
+      if (action === "today") {
+        this.open(target, { move });
+        return;
+      }
       this.fill();
     }
     /** @param {MouseEvent} event */
@@ -5089,7 +5168,7 @@ ${report}
       if (!this.ready) return false;
       const focus = document.activeElement;
       const onFold = focus === this.fold || isKeyboardSink(focus) && this.dateCursor?.header === this.fold;
-      const focused = onFold ? this.find(this.record) : !this.editing && (isKeyboardSink(focus) ? this.dateCursor?.entry : this.days.find((d) => d.header === focus));
+      const focused = onFold ? this.find(this.record) : isKeyboardSink(focus) ? this.dateCursor?.entry : this.days.find((d) => d.header === focus);
       if (!this.editing && !focused) return false;
       const active = focused || this.find(this.record);
       const x = focused ? this.dateCursor?.x ?? focused.header.getBoundingClientRect().left : exitColumn(this.editor, step);
@@ -5184,7 +5263,9 @@ ${report}
       const list = this.editor.querySelector(".content-container > listview-editor > .listview-items");
       if (!list?.firstElementChild) return false;
       let changed = false;
-      for (const arrow of list.querySelectorAll(":scope > .listitem[data-guid] > .line-fold-chevron")) {
+      const own = ":is(:scope, .block-content) > .listitem[data-guid] > ";
+      for (const arrow of list.querySelectorAll(own + ".line-fold-chevron")) {
+        if (arrow.closest("listview-editor") !== list.parentElement) continue;
         const guid = arrow.parentElement?.getAttribute("data-guid");
         const open = !arrow.parentElement?.classList.contains("listitem-folded") && !arrow.classList.contains("ti-chevron-right");
         if (!guid || this.branches.has(guid) === open) continue;
@@ -5193,16 +5274,38 @@ ${report}
         changed = true;
       }
       const stamps = /* @__PURE__ */ new Map();
-      for (const tag of list.querySelectorAll(":scope > .listitem[data-guid] > .line-div > .lineitem-datetime")) {
+      for (const tag of list.querySelectorAll(own + ".line-div > .lineitem-datetime")) {
+        if (tag.closest("listview-editor") !== list.parentElement) continue;
         const guid = tag.parentElement?.parentElement?.getAttribute("data-guid");
         if (!guid) continue;
         const labels2 = stamps.get(guid) || [];
-        if (entry.stamps?.get(guid)?.[labels2.length] !== tag.textContent) changed = true;
-        labels2.push(tag.textContent || "");
+        const previous = entry.stamps?.get(guid)?.[labels2.length];
+        const overdue = tag.classList.contains("overdue");
+        if (previous?.label !== tag.textContent || previous?.overdue !== overdue) changed = true;
+        labels2.push({ label: tag.textContent || "", overdue });
         stamps.set(guid, labels2);
       }
       if (entry.stamps && entry.stamps.size !== stamps.size) changed = true;
       entry.stamps = stamps;
+      const counts = /* @__PURE__ */ new Map();
+      for (const tag of list.querySelectorAll(own + ".line-div > .lineitem-backlink-pill")) {
+        if (tag.closest("listview-editor") !== list.parentElement) continue;
+        const guid = tag.parentElement?.parentElement?.getAttribute("data-guid");
+        const count = tag.textContent?.trim();
+        if (!guid || !count) continue;
+        counts.set(guid, count);
+        if (entry.lineCounts?.get(guid) !== count) changed = true;
+      }
+      if (entry.lineCounts && entry.lineCounts.size !== counts.size) changed = true;
+      entry.lineCounts = counts;
+      for (const tag of list.querySelectorAll(".lineitem-ref-title[data-guid], .listitem-ref > .line-div > .lineitem-lineref[data-guid]")) {
+        if (tag.closest("listview-editor") !== list.parentElement) continue;
+        const guid = tag.getAttribute("data-guid");
+        const label = (tag.matches(".lineitem-ref-title") ? tag : tag.parentElement)?.textContent?.trim();
+        if (!guid || !label || label === "[Title missing]" || entry.refLabels?.get(guid) === label) continue;
+        (entry.refLabels ??= /* @__PURE__ */ new Map()).set(guid, label);
+        changed = true;
+      }
       if (changed && entry.loaded) this.invalidate(entry);
       return true;
     }
@@ -5223,20 +5326,21 @@ ${report}
       this.setBacklinks(entry, count);
       if (entry.footer && !entry.footer.parentElement) entry.rows.append(entry.footer);
     }
-    /** @param {Entry} entry */
-    toggle(entry) {
+    /** @param {Entry} entry @param {boolean} [keepTitle] */
+    toggle(entry, keepTitle = false) {
+      if (this.switching) return this.open(entry);
       const cursor = this.dateCursor?.entry === entry ? this.dateCursor : void 0;
-      if (!this.isExpanded(entry.key)) {
+      const expanded = this.isExpanded(entry.key);
+      if (!expanded && !keepTitle) {
         const blank = !this.records.has(entry.key) || this.empty.has(entry.key) || this.referenceDays.has(entry.key);
         const place = (cursor || blank) && !this.noCaret.has(entry.key);
         this.open(entry, place ? { move: { step: 1, x: cursor?.x ?? entry.header.getBoundingClientRect().left } } : void 0);
         return;
       }
-      const anchor = entry.header.getBoundingClientRect().top < this.edge() ? this.current() : entry;
+      const anchor = !keepTitle && entry.header.getBoundingClientRect().top < this.edge() ? this.current() : entry;
       const y = anchor.header.getBoundingClientRect().top;
-      const active = entry === this.find(this.record);
-      this.expansion.set(entry.key, false);
-      if (active) {
+      this.expansion.set(entry.key, !expanded);
+      if (expanded && entry === this.find(this.record) && !this.collapsed) {
         this.rememberEditor(entry);
         this.rememberFooter(entry);
         this.collapsed = true;
@@ -5245,7 +5349,6 @@ ${report}
       this.release();
       this.layout(false);
       this.scroller.scrollTop += anchor.header.getBoundingClientRect().top - y;
-      if (active) this.invalidate(entry);
       if (anchor === entry) this.focusDate(entry, cursor?.x ?? entry.header.getBoundingClientRect().left);
       else this.fill();
     }
@@ -5262,11 +5365,22 @@ ${report}
         }, "onClick")
       });
     }
-    /** @param {Entry} entry @param {Pick<Destination,'line'|'offset'|'y'|'move'|'backlinksY'|'write'>} [point] */
+    /** @param {Entry} entry @param {Pick<Destination,'line'|'offset'|'y'|'move'|'backlinksY'|'lineBacklinks'|'write'>} [point] */
     open(entry, point) {
+      if (this.pin) {
+        const previous2 = this.scroller.scrollTop;
+        this.restorePin();
+        if (point?.y !== void 0) point.y -= this.scroller.scrollTop - previous2;
+      }
       this.clearDateCursor();
       if (document.activeElement === this.fold) this.fold.blur();
       const dest = { ...this.destination(entry), titleY: entry.header.getBoundingClientRect().top, ...point };
+      if (this.switching) {
+        this.queued = dest;
+        this.writing = dest.write ? dest : void 0;
+        this.pin = { node: entry.header, top: dest.titleY };
+        return;
+      }
       const switching = dest.guid !== this.record.guid;
       const previous = switching && !this.collapsed && this.find(this.record);
       if (previous) {
@@ -5279,8 +5393,10 @@ ${report}
       this.layout(false);
       if (switching) {
         this.release();
+        this.switching = dest;
         if (dest.write) this.writing = dest;
-        this.scroller.scrollTop += entry.header.getBoundingClientRect().top - dest.titleY;
+        this.pin = { node: entry.header, top: dest.titleY };
+        this.restorePin();
         this.navigate(dest);
         return;
       }
@@ -5294,9 +5410,18 @@ ${report}
       if (event) this.interacted = true;
       this.landing = void 0;
       this.writing = void 0;
+      this.pin = void 0;
+      this.followUntil = 0;
       window.cancelAnimationFrame(this.cursorFrame);
       this.scroller.classList.remove("cj-opening");
     }, "release");
+    // A panel change can reset scrollTop between layout and the next frame.
+    // Correct it before the viewport calculation can evict the visible days.
+    restorePin() {
+      if (!this.pin?.node.isConnected) return;
+      const delta = this.pin.node.getBoundingClientRect().top - this.pin.top;
+      if (Math.abs(delta) > 0.5) this.scroller.scrollTop += delta;
+    }
     /** Only an explicit click on the writing space may add a line.
      * @param {Destination} request */
     async appendLine(request) {
@@ -5313,6 +5438,7 @@ ${report}
         }
       }
       if (!last) throw new Error("No insertion point");
+      if (last.guid !== tail.guid && last.type === "text" && !last.segments.length && !last.props?.itemref) return last.guid;
       const line = await record.createLineItem(null, last, "text", [], null);
       if (!line) throw new Error("Could not append a line");
       return line.guid;
@@ -5331,10 +5457,11 @@ ${report}
       const previews = active.rows.querySelectorAll(".cj-image img").length;
       const imagesExpected = !!active.rows.querySelector(".cj-image");
       const expectFooter = this.settings.backlinks && !!active.footer;
-      let waiting = !dest?.write && !this.collapsed && dest?.titleY !== void 0 && (expectFooter || imagesExpected);
+      let waiting = !this.collapsed && dest?.titleY !== void 0 && (expectFooter || imagesExpected);
       let captured = false;
       let placed = false;
       const adjust = /* @__PURE__ */ __name(() => {
+        this.pin = void 0;
         const elapsed = performance.now() - start;
         if (this.closed || !this.editor.isConnected) return this.release();
         if (elapsed > (this.writing ? 2e3 : 600)) {
@@ -5348,7 +5475,7 @@ ${report}
             return img?.complete && img.naturalWidth && img.getBoundingClientRect().height;
           });
           const pendingImage = previews ? ready.length < previews : imagesExpected && elapsed < 150 && (!images.length || [...images].some((img) => !img.getBoundingClientRect().height));
-          waiting = elapsed < 500 && (pendingImage || expectFooter && !this.editor.querySelector(backlinkSelector));
+          waiting = elapsed < (dest?.write ? 150 : 500) && (pendingImage || expectFooter && !this.editor.querySelector(backlinkSelector));
           this.scroller.classList.toggle("cj-opening", waiting);
         }
         if (!captured && !waiting && !this.collapsed) captured = this.rememberEditor(active);
@@ -5376,7 +5503,16 @@ ${report}
           }
         }
         if (rect?.height && dest?.line && !placed) {
-          placed = placeCaretAtLineOffset(this.editor, dest.line, dest.offset ?? "end");
+          if (dest.lineBacklinks && row) {
+            const badge = (
+              /** @type {HTMLElement|null} */
+              row.querySelector(":scope > .line-div > .lineitem-backlink-pill")
+            );
+            if (badge) {
+              badge.click();
+              return;
+            }
+          } else placed = placeCaretAtLineOffset(this.editor, dest.line, dest.offset ?? "end");
         }
         if (!waiting && !placed && dest?.move && enterDay(this.editor, this.scroller, this.edge(), dest.move)) {
           placed = true;
@@ -5403,14 +5539,24 @@ ${report}
           }
           this.warn("Backlinks are unavailable for this day");
         }
+        if (placed && (dest?.move || dest?.write)) {
+          this.followUntil = start + 2e3;
+          revealCaret(this.editor, this.scroller, this.edge());
+          titleY = active.header.getBoundingClientRect().top;
+        }
         if (this.writing || waiting || elapsed < ((dest?.line || dest?.move) && !placed ? 500 : 100)) {
+          if (titleY !== void 0) this.pin = { node: active.header, top: active.header.getBoundingClientRect().top };
           this.cursorFrame = window.requestAnimationFrame(adjust);
-        } else this.landing = void 0;
+        } else {
+          this.pin = void 0;
+          this.landing = void 0;
+        }
       }, "adjust");
       adjust();
     }
     fill = /* @__PURE__ */ __name(() => {
-      if (this.closed || !this.scroller.isConnected || !this.days.length) return;
+      this.restorePin();
+      if (this.closed || this.switching || !this.scroller.isConnected || !this.days.length) return;
       const s = this.scroller;
       const top = this.moreAbove && s.scrollTop < nearEdge;
       const bottom = this.moreBelow && s.scrollHeight - s.clientHeight - s.scrollTop < nearEdge;
@@ -5448,6 +5594,8 @@ ${report}
     updatePreviews() {
       const s = this.scroller;
       if (this.closed || s.ownerDocument.hidden || !s.isConnected || !this.days.length) return;
+      this.restorePin();
+      if (this.switching) return;
       const next = /* @__PURE__ */ new Set();
       const bounds = s.getBoundingClientRect();
       if (bounds.height && bounds.width) {
@@ -5467,7 +5615,10 @@ ${report}
         entry.revision++;
         this.recycle(entry.rows);
         entry.parts = void 0;
+        entry.columnParts = void 0;
         entry.stamps = void 0;
+        entry.lineCounts = void 0;
+        entry.refLabels = void 0;
         entry.loaded = false;
         entry.footer = void 0;
         entry.refCount = void 0;
@@ -5477,6 +5628,12 @@ ${report}
       this.nearby = next;
       for (const entry of next) {
         if (entry.loaded && entry.parts) this.showParts(entry, entry.parts, bounds);
+        if (entry.loaded && entry.columnParts) {
+          for (const parts of entry.columnParts) {
+            if (!parts[0].node.isConnected) entry.columnParts.delete(parts);
+            else this.showParts(entry, parts, bounds);
+          }
+        }
         if (this.loading.size >= concurrentDays || entry.loaded || this.loading.has(entry)) continue;
         if (!this.records.has(entry.key) || entry.rows.hidden && this.settings.compactCollapsed && this.expansion.get(entry.key) === false) continue;
         void this.loadPreview(entry);
@@ -5504,7 +5661,7 @@ ${report}
         } else if (!node.firstChild) {
           const before = node.getBoundingClientRect();
           node.style.height = "";
-          node.replaceChildren(...lines.map(({ line, depth, branch, number }) => this.row(entry, line, depth, number, branch)));
+          node.replaceChildren(...lines.map((item) => this.previewRow(entry, item, entry.parts !== parts)));
           const after = node.getBoundingClientRect();
           if (after.height) entry.partHeights?.set(lines[0].line.guid, after.height);
           if (before.bottom <= this.edge()) this.scroller.scrollTop += after.bottom - before.bottom;
@@ -5597,6 +5754,8 @@ ${report}
       const entry = this.days.find((d) => d.key === key);
       if (entry) {
         entry.stamps = void 0;
+        entry.lineCounts = void 0;
+        entry.refLabels = void 0;
         this.invalidate(entry);
       } else if (!known) {
         this.empty.delete(key);
@@ -5661,30 +5820,10 @@ ${report}
         const blank = !rows.length && !entry.footer;
         if (blank) this.empty.add(entry.key);
         else this.empty.delete(entry.key);
-        const numbers = [];
-        for (const item of rows) {
-          const { line, depth } = item;
-          numbers.length = depth + 1;
-          numbers[depth] = line.type === "olist" ? (numbers[depth] || 0) + 1 : 0;
-          item.number = numbers[depth];
-        }
-        const next = [];
         entry.parts = void 0;
-        if (rows.length > 2 * linesPerPart) {
-          entry.parts = [];
-          entry.partHeights ??= /* @__PURE__ */ new Map();
-          for (let i = 0; i < rows.length; i += linesPerPart) {
-            const lines = rows.slice(i, i + linesPerPart);
-            const node = h("div", { class: "cj-part" });
-            const height = entry.partHeights.get(lines[0].line.guid);
-            node.style.height = height ? height + "px" : "calc(" + lines.length + " * var(--cj-line-height, var(--ed-line-height, 26px)))";
-            entry.parts.push({ node, lines });
-            next.push(node);
-          }
-        } else {
-          entry.partHeights = void 0;
-          for (const { line, depth, branch, number } of rows) next.push(this.row(entry, line, depth, number, branch));
-        }
+        entry.columnParts = void 0;
+        const next = this.previewRows(entry, rows);
+        if (!entry.parts && !entry.columnParts) entry.partHeights = void 0;
         if (entry.footer) next.push(entry.footer);
         this.images.forget(entry.rows);
         entry.rows.style.height = "";
@@ -5705,11 +5844,63 @@ ${report}
         }
       }
     }
+    /** @param {Entry} entry @param {PreviewLine[]} rows @param {boolean} [column] @returns {HTMLElement[]} */
+    previewRows(entry, rows, column = false) {
+      const numbers = [];
+      for (const item of rows) {
+        const { line, depth } = item;
+        numbers.length = depth + 1;
+        numbers[depth] = line.type === "olist" ? (numbers[depth] || 0) + 1 : 0;
+        item.number = numbers[depth];
+      }
+      if (rows.length <= 2 * linesPerPart) return rows.map((item) => this.previewRow(entry, item, column));
+      const parts = [];
+      if (column) (entry.columnParts ??= /* @__PURE__ */ new Set()).add(parts);
+      else entry.parts = parts;
+      entry.partHeights ??= /* @__PURE__ */ new Map();
+      for (let i = 0; i < rows.length; i += linesPerPart) {
+        const lines = rows.slice(i, i + linesPerPart);
+        const node = h("div", { class: "cj-part" });
+        const height = entry.partHeights.get(lines[0].line.guid);
+        node.style.height = height ? height + "px" : "calc(" + lines.length + " * var(--cj-line-height, var(--ed-line-height, 26px)))";
+        parts.push({ node, lines });
+      }
+      return parts.map((part) => part.node);
+    }
+    /** @param {Entry} entry @param {PreviewLine} item @param {boolean} column @returns {HTMLElement} */
+    previewRow(entry, item, column) {
+      const { line, depth, number, branch, columns } = item;
+      if (!columns) {
+        const row2 = this.row(entry, line, depth, number, branch);
+        if (column) row2.classList.add("listitem");
+        return row2;
+      }
+      const cells = columns.map((lines) => h(
+        "div",
+        { class: "listitem listitem-block cj-column" },
+        h(
+          "div",
+          { class: "block-container-div container-border block-style-plain" },
+          h("div", { class: "block-content" }, this.previewRows(entry, lines, true))
+        )
+      ));
+      const row = h(
+        "div",
+        { class: "listitem listitem-block cj-columns" },
+        h(
+          "div",
+          { class: "block-container-div container-border block-style-row" },
+          h("div", { class: "block-content" }, cells)
+        )
+      );
+      if (depth) row.style.setProperty("--indent-px", Math.min(depth, 12) * 30 + "px");
+      return row;
+    }
     /** @param {PluginRecord} record */
     async backlinks(record) {
       try {
         if (record.getBackReferences) {
-          const refs = await record.getBackReferences();
+          const refs = (await record.getBackReferences()).filter((ref) => !ref.record || ref.record.guid !== record.guid);
           const sources = new Set(refs.flatMap((ref) => ref.lineItemGuid ? [ref.lineItemGuid] : []));
           return { count: refs.length, sources };
         }
@@ -5730,7 +5921,6 @@ ${report}
     /** @param {Entry} entry @param {number} rev @param {HTMLElement} [root] @param {LineTargets} [targets] */
     async resolveLinks(entry, rev, root = entry.rows, targets = /* @__PURE__ */ new Map()) {
       const data = this.plugin.data;
-      if (!data.getLineItem) return;
       const nodes = [...root.querySelectorAll("[data-cj-item]")];
       if (targets.size) {
         const ready = /* @__PURE__ */ __name((node) => Number(targets.has(node.getAttribute("data-cj-item") || "")), "ready");
@@ -5757,13 +5947,19 @@ ${report}
         if (row && occurrence && item?.type === "task") {
           const depth = Number(row.style.getPropertyValue("--cj-depth"));
           rendered = this.row(entry, item, depth, 1, false, occurrence);
+          if (row.classList.contains("listitem")) rendered.classList.add("listitem");
           row.replaceWith(rendered);
         } else {
           const label = item && (lineLabel(item, {
             recordName: /* @__PURE__ */ __name((id) => data.getRecord(id)?.getName(), "recordName"),
             userName: /* @__PURE__ */ __name((id) => data.getActiveUsers().find((u) => u.guid === id)?.getDisplayName(), "userName")
-          }) || item.props?.filename || item.getRecord?.()?.getName());
-          node.replaceWith(label ? reference(guid, label) : "Unavailable reference");
+          }) || item.props?.filename) || entry.refLabels?.get(guid) || segmentLabel({ type: "ref", text: guid }, { recordName: /* @__PURE__ */ __name((id) => data.getRecord(id)?.getName(), "recordName") }) || this.collections?.get(guid)?.getName() || item?.getRecord?.()?.getName();
+          node.replaceWith(label ? reference(guid, label) : h("span", {
+            class: "ti ti-link",
+            role: "img",
+            "aria-label": "Unresolved link",
+            title: "Unresolved link"
+          }));
         }
         if (rendered && before?.height && before.bottom <= this.edge()) {
           this.scroller.scrollTop += rendered.getBoundingClientRect().bottom - before.bottom;
@@ -5799,11 +5995,23 @@ ${report}
         return row;
       }
       const task = type === "task";
-      const linked = !!occurrence || line.segments.some((s) => s.type === "link" || s.type === "linkobj");
+      const count = entry.lineCounts?.get(guid);
+      const linked = !!count || !!occurrence || line.segments.some((s) => s.type === "link" || s.type === "linkobj");
       const control = linked ? "div" : "button";
       const content = h(task ? control : "span", {
         class: task ? "cj-text cj-text-content line-div" : "cj-text-content line-div"
       }, renderText(line, this.plugin.data, entry.stamps?.get(guid)));
+      if (count) {
+        content.append(h("button", {
+          type: "button",
+          class: "lineitem-backlink-pill cj-line-links",
+          "aria-label": "Line backlinks",
+          onClick: /* @__PURE__ */ __name((event) => {
+            event.stopPropagation();
+            this.open(entry, { line: guid, y: content.getBoundingClientRect().top, lineBacklinks: true });
+          }, "onClick")
+        }, count));
+      }
       if (branch) {
         const open = this.branches.has(guid);
         row.append(h("button", {
@@ -5927,7 +6135,7 @@ ${report}
       this.label.remove();
       this.fold.remove();
       for (const key of ["--cj-tabs-height", "--cj-start", "--cj-end", "--cj-inset", "--cj-list-top", "--cj-font-size", "--cj-line-height", "--cj-write-height"]) s.style.removeProperty(key);
-      s.classList.remove("plg-continuous-journal", "cj-today", "cj-preview", "cj-tabs", "cj-hide-backlinks");
+      s.classList.remove("plg-continuous-journal", "cj-today", "cj-preview", "cj-tabs", "cj-hide-backlinks", "cj-hover-rows");
       s.scrollTop = Math.max(0, offset);
       this.days = [];
       this.records.clear();
@@ -6017,18 +6225,24 @@ ${report}
       check("writingSpace", "Add space below each day"),
       settings.writingSpace && amount(settings.spacePx, "Writing space height in pixels", false, (spacePx) => change({ spacePx }, true))
     ), "writing");
-    return { check, ranges, writing };
+    const order = /* @__PURE__ */ __name(() => tabs({
+      options: [{ label: "Newest first", value: "newest" }, { label: "Oldest first", value: "oldest" }],
+      value: settings.oldestFirst ? "oldest" : "newest",
+      onChange: /* @__PURE__ */ __name((v) => change({ oldestFirst: v === "oldest" }), "onChange")
+    }), "order");
+    const backlinks = /* @__PURE__ */ __name(() => check("backlinks", "Show backlinks"), "backlinks");
+    return { check, ranges, writing, order, backlinks };
   }
   __name(displayControls, "displayControls");
-  function dateMenu(settings, change) {
+  function viewMenu(settings, change) {
     const button = (
       /** @type {HTMLButtonElement} */
       h("button", {
         class: "button-minimal button-small button-minimal-hover cj-range-toggle",
         type: "button",
-        "aria-label": "Date range",
+        "aria-label": "View options",
         "aria-haspopup": "dialog",
-        "data-tooltip": "Date range"
+        "data-tooltip": "View options"
       }, "\u2026")
     );
     const popup = (
@@ -6037,16 +6251,24 @@ ${report}
         class: "tps-panel cj-range-menu",
         popover: "auto",
         role: "dialog",
-        "aria-label": "Date range"
+        "aria-label": "View options"
       })
     );
     button.popoverTargetElement = popup;
     const render = /* @__PURE__ */ __name(() => {
-      const { ranges } = displayControls(settings(), (patch, keepInput) => {
+      const { ranges, writing, order, backlinks } = displayControls(settings(), (patch, keepInput) => {
         change(patch);
         if (!keepInput) render();
       });
-      popup.replaceChildren(...ranges());
+      const focus = [...popup.querySelectorAll("input, button")].findIndex((el2) => el2 === document.activeElement);
+      popup.replaceChildren(order(), ...ranges(), writing(), backlinks());
+      if (focus >= 0) {
+        const target = (
+          /** @type {HTMLElement} */
+          popup.querySelectorAll("input, button")[focus]
+        );
+        target?.focus({ preventScroll: true });
+      }
     }, "render");
     const position = /* @__PURE__ */ __name(() => {
       const rect = button.getBoundingClientRect();
@@ -6080,7 +6302,7 @@ ${report}
       }
     };
   }
-  __name(dateMenu, "dateMenu");
+  __name(viewMenu, "viewMenu");
 
   // journal.css
   var journal_default = `.panel .panel-plugin-bar-inner:has(> .cj-switch) {
@@ -6126,11 +6348,9 @@ ${report}
 	box-shadow: var(--shadow-medium);
 	overscroll-behavior: contain;
 }
-.cj-range-menu .tps-opt-group + .tps-opt-group { margin-top: var(--tps-space-3); }
-.panel .cj-day-title:hover, .panel .cj-text:hover {
-	color: var(--text-default);
-	background: var(--hover-subtle);
-}
+.cj-range-menu > .tps-tabs { display: flex; }
+.cj-range-menu > .tps-tabs > .tps-tab { flex: 1; white-space: nowrap; }
+.cj-range-menu > .tps-opt-group { margin-top: var(--tps-space-3); }
 .panel .cj-switch button[aria-pressed="true"] {
 	background: var(--panel-bg-color);
 	color: var(--text-default);
@@ -6262,7 +6482,10 @@ ${report}
 .plg-continuous-journal :is(.editor-panel > .backrefs-footer, .cj-backlinks):has(.references-toggle) {
 	margin-block: 8px 0;
 }
-.plg-continuous-journal.cj-hide-backlinks :is(.editor-panel > .backrefs-footer, .cj-backlinks) {
+.plg-continuous-journal .editor-panel > .backrefs-footer.references-entering {
+	animation: none;
+}
+.plg-continuous-journal.cj-hide-backlinks :is(.editor-panel > .backrefs-footer, .cj-backlinks, .line-div > .lineitem-backlink-pill) {
 	display: none;
 }
 .plg-continuous-journal:not(.cj-today) .editor-panel .upcoming-container,
@@ -6289,6 +6512,10 @@ ${report}
 	font-size: var(--cj-font-size, 16px);
 	line-height: var(--cj-line-height, var(--ed-line-height, 26px));
 }
+/* Thymer gives layout-margin the full panel height. The writing space
+   shares its horizontal margins but must size to its button alone. */
+.plg-continuous-journal .cj-day,
+.plg-continuous-journal > .cj-days.layout-margin { height: auto; }
 .plg-continuous-journal .cj-day { display: flow-root; padding-top: 24px; }
 .plg-continuous-journal .cj-rows {
 	display: flow-root;
@@ -6311,8 +6538,8 @@ ${report}
 .plg-continuous-journal:not(.cj-preview, .cj-opening) > .cj-newer:has(+ .panel-body .content-container > listview-editor .listitem) > .cj-day:last-child > .cj-rows {
 	display: none;
 }
-.plg-continuous-journal .cj-days button:not(:where(.references-toggle)),
-.plg-continuous-journal .cj-days .cj-text[tabindex] {
+.plg-continuous-journal .cj-days button:not(:where(.lineitem-backlink-pill)),
+.plg-continuous-journal .cj-days .cj-text[tabindex]:not(:where(.listitem-ref > .line-div)) {
 	scroll-margin-block-start: var(--cj-inset);
 	font: inherit;
 	text-align: start;
@@ -6329,6 +6556,7 @@ ${report}
 	line-height: normal;
 }
 .plg-continuous-journal .cj-backlinks .references-header { display: flex; align-items: center; }
+.plg-continuous-journal .cj-line-links { border: none; font-family: inherit; }
 .plg-continuous-journal .cj-days .cj-links-only {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
@@ -6351,7 +6579,6 @@ ${report}
 .plg-continuous-journal .cj-days .cj-day-title.cj-date-cursor {
 	position: relative;
 	color: var(--logo-color);
-	background: var(--hover-subtle);
 }
 .plg-continuous-journal .cj-day-title.cj-date-cursor::after {
 	content: "";
@@ -6398,9 +6625,9 @@ ${report}
 	background: var(--hover-subtle);
 }
 .plg-continuous-journal .cj-line .cj-text {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	text-wrap: pretty;
+	/* Mirror Thymer's line-div wrapping, including spaces at column edges. */
+	white-space: break-spaces;
+	word-break: break-word;
 	flex: 1;
 	min-width: 0;
 	cursor: text;
@@ -6436,7 +6663,11 @@ ${report}
 	outline: 2px solid var(--logo-color);
 	outline-offset: 2px;
 }
-.plg-continuous-journal .cj-line .cj-text:hover { background: var(--hover-subtle); }
+.plg-continuous-journal .cj-line.listitem-ref > .line-div { flex: 0 1 auto; }
+.plg-continuous-journal.cj-hover-rows .cj-days :is(.cj-day-title, .cj-line):hover {
+	background: var(--hover-subtle);
+	border-radius: var(--button-radius);
+}
 .plg-continuous-journal .cj-quote { font-style: italic; color: var(--text-muted); }
 .plg-continuous-journal .cj-line code { font-size: .9em; background: var(--hover-subtle); }
 
@@ -6490,6 +6721,11 @@ ${report}
 }
 
 @media (any-pointer: coarse) {
+	.cj-range-menu > .tps-opt-group { margin-top: var(--tps-space-1); }
+	.cj-range-menu .tps-opt-group .cj-space-controls {
+		margin-block: 0 var(--tps-space-1);
+		row-gap: var(--tps-space-1);
+	}
 	:is(.plg-continuous-journal-settings, .cj-range-menu) .tps-opt-group .cj-space-controls {
 		margin-left: var(--tps-space-3);
 		padding-right: 0;
@@ -6557,7 +6793,7 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.2.0";
+  var PLUGIN_VERSION = "1.3.0";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";
@@ -6681,7 +6917,8 @@ ${report}
     guardPreview = /* @__PURE__ */ __name((event) => {
       const panel2 = this.ui.getActivePanel();
       const feed = panel2 && this.panes.get(panel2.getId())?.feed;
-      if (!feed || feed.editing || this.inControl(event)) return;
+      if (!feed || this.inControl(event)) return;
+      if (feed.editing && !(event.target instanceof Element && event.target.closest(".cj-day-title, .cj-fold"))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, "guardPreview");
@@ -6693,12 +6930,14 @@ ${report}
       if (!pane || !panel2.isActive()) return;
       if (pane.menu.button.getAttribute("aria-expanded") === "true") return;
       const pending = this.pending.get(panel2.getId());
-      if (!pane.editor.isConnected && !pending?.move) return;
+      if (!pane.editor.isConnected && !pending) return;
       const action = shortcut(this.settings, event, !!pane.feed, !!pane.feed?.editing);
       const feed = pane.feed;
-      const onUpcoming = feed && (event.target === feed.fold || isKeyboardSink(event.target) && feed.dateCursor?.header === feed.fold);
-      const fold = action === "toggleUpcoming" ? "toggle" : onUpcoming && !action ? upcomingCommand(event) : void 0;
-      if (fold && feed) {
+      const header = isKeyboardSink(event.target) || event.target === document.body || event.target === window ? feed?.dateCursor?.header : event.target;
+      const selected = feed && header instanceof HTMLButtonElement && header.classList.contains("cj-day-title") ? feed.days.find((day) => day.header === header) : void 0;
+      const onUpcoming = action === "toggleUpcoming" || feed && header === feed.fold;
+      const fold = action === "toggleUpcoming" ? "toggle" : !action && (onUpcoming || selected) ? foldCommand(event) : void 0;
+      if (fold && feed && onUpcoming) {
         if (this.inControl(event) || !feed.upcomingVisible()) return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -6706,22 +6945,21 @@ ${report}
         return;
       }
       const step = pane.feed && !action ? arrowStep(event) : 0;
-      if (!action && !step && (!pane.feed || pane.feed.editing)) return;
+      if (!action && !step && !selected && !onUpcoming && (!feed || feed.editing)) return;
       if (this.inControl(event)) return;
-      const cursor = pane.feed?.dateCursor;
-      const activate = cursor && !action && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "Enter" || event.key === " ") && (isKeyboardSink(event.target) || event.target === cursor.header);
-      if (action === "collapse" || step || activate) {
+      if (action === "collapse" || step || fold) {
         if ([...document.querySelectorAll(".autocomplete")].some((el2) => el2.getClientRects().length)) return;
-        if (activate) {
+        if (feed && selected && (fold || action === "collapse")) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          if (!event.repeat) cursor.header.click();
+          const expanded = feed.isExpanded(selected.key);
+          if (!event.repeat && (fold === "toggle" || expanded !== (fold === "unfold"))) feed.toggle(selected, true);
           return;
         }
         if (step) {
           const move = pending?.move || feed?.landing;
           if (move) move.again = step;
-          else if (!pending && !feed?.crossDay(step)) return;
+          else if (!pending && !feed?.crossDay(step) && !selected && !onUpcoming) return;
           event.preventDefault();
           event.stopImmediatePropagation();
           return;
@@ -6734,6 +6972,11 @@ ${report}
         return;
       }
       if (!action) {
+        if (selected || onUpcoming || pending || feed?.landing) {
+          if (event.key !== "Tab") event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
         if (event.key === "Tab" || event.target instanceof HTMLButtonElement && ["Enter", " "].includes(event.key)) {
           event.stopPropagation();
           return;
@@ -6744,7 +6987,7 @@ ${report}
       if (action === "today" && this.settings.today === "default") {
         const users = this.data.getActiveUsers();
         if (users[0]?.guid !== pane.feed?.userGuid) return;
-        if (users.length > 1 && pane.feed?.atToday()) return;
+        if (users.length > 1 && pane.feed?.atToday() && pane.feed.editing && pane.feed.editor.querySelector(".listview-focus .listitem-with-caret")) return;
       }
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -6757,8 +7000,8 @@ ${report}
     warn = /* @__PURE__ */ __name((message) => {
       this.ui.addToaster({ title: name, message, dismissible: true, autoDestroyTime: 4500 });
     }, "warn");
-    /** @param {string} id */
-    unbind(id) {
+    /** @param {string} id @param {boolean} [leavingJournal] */
+    unbind(id, leavingJournal = false) {
       window.clearTimeout(this.retries.get(id));
       this.retries.delete(id);
       const pane = this.panes.get(id);
@@ -6766,35 +7009,39 @@ ${report}
       pane.observer.disconnect();
       pane.menu.destroy();
       pane.control.remove();
-      pane.feed?.close();
       this.panes.delete(id);
+      pane.feed?.close({ toDay: leavingJournal });
     }
     /** @param {PluginPanel} panel */
     bind(panel2, attempts = 5) {
       if (this.disabled) return;
       const id = panel2.getId();
-      const record = panel2.getActiveRecord();
+      window.clearTimeout(this.retries.get(id));
+      this.retries.delete(id);
       const editor = panel2.getElement();
+      const journalHost = panel2.getType() === "edit_panel" && (!editor?.isConnected || editor.matches(".editor-panel"));
+      const record = journalHost ? panel2.getActiveRecord() : null;
+      const details = record?.getJournalDetails();
+      if (!journalHost || record && !details) {
+        this.unbind(id, true);
+        this.pending.delete(id);
+        return;
+      }
       const scroller = (
         /** @type {HTMLElement|null} */
         editor?.closest(".panel-scroller-y")
       );
       const old = this.panes.get(id);
-      if (old && old.editor === editor && old.record.guid === record?.guid && editor?.isConnected) return;
-      window.clearTimeout(this.retries.get(id));
-      this.retries.delete(id);
-      const details = record?.getJournalDetails();
-      if (panel2.getType() !== "edit_panel" || record && !details) {
-        this.unbind(id);
-        this.pending.delete(id);
-        return;
-      }
       const bar = scroller?.querySelector(":scope > .panel-bar");
       if (!record || !details || !editor?.isConnected || !scroller || !editor.closest(".panel-body") || !bar || !bar.querySelector('button[data-action^="plugin.journal_"]')) {
         if (attempts) this.retries.set(id, window.setTimeout(() => this.bind(panel2, attempts - 1), 100));
-        else this.unbind(id);
+        else {
+          this.unbind(id, true);
+          this.pending.delete(id);
+        }
         return;
       }
+      if (old && old.editor === editor && old.scroller === scroller && old.record.guid === record.guid) return;
       const destination = this.pending.get(id);
       if (destination && dayNumber(destination.date) !== dayNumber(details.date)) {
         if (old?.record.guid === record.guid) return;
@@ -6818,7 +7065,7 @@ ${report}
           onClick: /* @__PURE__ */ __name(() => this.choose(mode.value === "continuous", pane), "onClick")
         }, mode.label));
       }
-      const menu = dateMenu(() => this.settings, (patch) => this.update(patch));
+      const menu = viewMenu(() => this.settings, (patch) => this.update(patch));
       control.append(menu.button);
       const attach = /* @__PURE__ */ __name(() => {
         if (!pane.editor.isConnected || control.isConnected && !pane.feed) return;
@@ -6829,8 +7076,17 @@ ${report}
         if (!control.isConnected) host.append(control);
         pane.feed?.attachLabel();
         observer.observe(currentBar, { childList: true, subtree: true });
+        for (let slot = pane.editor.parentElement; slot; slot = slot.parentElement) {
+          observer.observe(slot, { childList: true });
+          if (slot === scroller) break;
+        }
       }, "attach");
       const observer = new MutationObserver((changes) => {
+        if (this.panes.get(id) !== pane) return;
+        if (!pane.editor.isConnected || pane.panel.getType() !== "edit_panel" || pane.panel.getElement() !== pane.editor) {
+          this.bind(pane.panel);
+          return;
+        }
         if (changes.some((change) => change.target !== pane.feed?.label)) attach();
       });
       const pane = { panel: panel2, editor, record, scroller, control, menu, observer, attach, feed: null };
@@ -6843,8 +7099,14 @@ ${report}
       const id = pane.panel.getId();
       if (this.panes.get(id) !== pane) return;
       const failed = /* @__PURE__ */ __name(() => {
-        if (pane.feed?.writing === dest) pane.feed.release();
-        if (this.pending.get(id) === dest) this.pending.delete(id);
+        if (this.pending.get(id) === dest) {
+          this.pending.delete(id);
+          if (pane.feed?.switching === dest) {
+            pane.feed.switching = pane.feed.queued = void 0;
+            pane.feed.release();
+            pane.feed.fill();
+          }
+        }
         this.warn("Could not open that day");
       }, "failed");
       try {
@@ -6968,7 +7230,7 @@ ${report}
           this.cancelSettle = store.settleAfterPush({ onAdopt: /* @__PURE__ */ __name(() => this.apply(), "onAdopt"), refreshPill: /* @__PURE__ */ __name(() => this.renderSettings(), "refreshPill") });
         }, "onPush")
       };
-      const { check, writing, ranges } = displayControls(s, (patch, keepInput) => {
+      const { check, writing, ranges, order, backlinks } = displayControls(s, (patch, keepInput) => {
         if (!keepInput) return this.update(patch);
         store.update(patch);
         this.apply(false);
@@ -6992,25 +7254,22 @@ ${report}
         sections: [
           options,
           section({ label: "Date range", body: [
-            check("rangeMenu", "Show date range menu beside Continuous"),
+            check("rangeMenu", "Show view menu beside Continuous"),
             ...ranges()
           ] }),
           section({ label: "Display", body: [
             check("showToday", "Always show today"),
             check("compact", "Compact empty days"),
             check("compactCollapsed", "Compact collapsed days"),
+            check("hoverRows", "Highlight rows on hover"),
             check("months", "Show month dividers"),
             check("images", "Show images in previews"),
-            check("backlinks", "Show backlinks"),
+            backlinks(),
             check("upcoming", "Show Upcoming on today\u2019s page")
           ] }),
           section({ label: "Writing space", body: [writing()] }),
           section({ label: "Navigation", body: [
-            tabs({
-              options: [{ label: "Newest first", value: "newest" }, { label: "Oldest first", value: "oldest" }],
-              value: s.oldestFirst ? "oldest" : "newest",
-              onChange: /* @__PURE__ */ __name((v) => this.update({ oldestFirst: v === "oldest" }), "onChange")
-            }),
+            order(),
             check("remember", "Remember scroll position")
           ] }),
           section({ label: "Shortcuts", body: [

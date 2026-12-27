@@ -25,13 +25,14 @@ For a manual install, create a **global plugin**. Paste <a href="./plugin.json">
 
 Click a date or a line to open that day in Thymer’s editor. You can leave several dates expanded as you move around. Only one day has the editing caret at a time.
 
-Nested outlines start folded in previews. When you leave a day, its preview keeps the sections you had open in the editor. Click the chevron beside a parent line to show or hide its children. The preview loads nearby dates as you scroll. You can open a long transcript and read all the way to the end.
+Nested outlines start folded in previews. When you leave a day, its preview keeps the sections you had open in the editor. Click the chevron beside a parent line to show or hide its children. Columns follow Thymer’s layout and stack on phones. The preview loads nearby dates as you scroll. You can open a long transcript and read all the way to the end.
 
 - **Check off a task** directly in a preview. Scheduled tasks update the original task, and the arrow beside one takes you to its source.
 - **Follow a link** from a preview, or click a day’s backlink count to open its references in Thymer.
 - **Collapse a day** by clicking its title again or pressing **Esc** in the editor. By default, its text, tasks, and images remain visible in preview.
-- **Visit a blank date** with the arrow keys. Press **Enter** on the title when you want to write. Browsing alone leaves the date unwritten.
-- **Choose a date range** from **…** beside **Continuous**. Limit past and future days separately. Pick 7, 14, or 30 days, type a number, or adjust by one day or one week. Zero hides that direction. The range follows today and keeps the day you’re editing open.
+- **Visit a blank date** with the arrow keys. Press **Enter** to reveal the day, then **↓** to start writing. Browsing alone leaves the date unwritten.
+- **Open View options** from **…** beside **Continuous** to change date order, writing space, and backlink visibility as you read.
+- **Choose a date range** in that same menu. Limit past and future days separately. Pick 7, 14, or 30 days, type a number, or adjust by one day or one week. Zero hides that direction. The range follows today and keeps the day you’re editing open.
 - **Write below a day** by turning on **Add space below each day**. Click or tap anywhere in the gap to start one plain-text line. If the last line is already blank, the cursor lands there. Changing the gap height never adds lines to your journal.
 - **Fold Upcoming** by clicking anywhere on its heading when today’s editor is open. The section appears when Thymer has results to show.
 
@@ -41,16 +42,15 @@ The view uses your existing journal pages. Images load as you scroll nearby. The
 
 | Key | Action |
 | --- | --- |
-| ↑ / ↓ | Move between titles and editable lines in display order. |
-| Enter / Space on a date | Expand or collapse that day. |
+| ↑ / ↓ | Move between titles and editable lines. Press ↓ on an expanded date to enter its editor. |
+| Enter / Space or ⌘/ (Ctrl+/) | Toggle the selected date or Upcoming. |
+| ⌘↑ / ⌘↓ or Ctrl+↑ / Ctrl+↓ | Fold or unfold the selected date or Upcoming. |
+| ← / → on a title | Fold or unfold the selected date or Upcoming. |
 | Esc while editing | Return to the preview. |
-| ⌘J on Mac, Ctrl+J elsewhere | Scroll to today. |
+| Ctrl+J (also ⌘J on Mac) | Open today and place the caret in the editor, ready to type. |
 | Ctrl+[ / Ctrl+] | Move to the previous or next visible date. |
-| Enter / Space on Upcoming | Toggle the section. |
-| ← / → on Upcoming | Collapse or expand it. |
-| ⌘/ on Mac, Ctrl+/ elsewhere | Toggle Upcoming while its heading is selected. |
 
-From today’s first line, press **↑** to select Upcoming when it’s visible. Press **↑** again for the date title. Month dividers and embedded query results are skipped.
+Opening a date with the keyboard keeps the cursor on its title. Press **↓** to start typing or pasting. From today’s first line, press **↑** to select Upcoming when it’s visible. Press **↑** again for the date title. Month dividers and embedded query results are skipped.
 
 ## 🎛️ Make it yours
 
@@ -59,14 +59,15 @@ Open the command palette and choose **Plugin: Continuous Journal**.
 | Setting | What it changes |
 | --- | --- |
 | **Newest first** or **Oldest first** | Puts earlier dates below or above the current day. |
-| **Show date range menu beside Continuous** | Show or hide the toolbar menu. The same controls are always available in settings. |
+| **Show view menu beside Continuous** | Show or hide the toolbar menu. The same controls are always available in settings. |
 | **Limit past days** and **Limit future days** | Both start off. When enabled, the starting values are 14 days before today and 7 days after. |
 | **Show empty past days** and **Show empty future days** | Choose independently which gaps appear in the scroll. |
 | **Compact empty days** | Uses smaller titles for unwritten days. On by default. |
 | **Compact collapsed days** | Reduce a populated day to just its title when you collapse it. Off by default. |
+| **Highlight rows on hover** | Add a background when you hover over a date or preview line. Off by default. |
 | **Always show today** and **Show month dividers** | Keep today in the list and mark month boundaries. |
 | **Show images in previews** | Turn off to show filenames instead. |
-| **Show backlinks** | Show backlink counts in previews and the open day. On compact days with no notes, the count sits beside the date. |
+| **Show backlinks** | Show day and line backlink counts. On compact days with no notes, the day count sits beside the date. |
 | **Show Upcoming on today’s page** | Choose whether to include the section. |
 | **Add space below each day** | Adds a clickable gap under every visible day. Choose 25, 50, or 100 pixels or enter a custom height. Off by default, with 50 pixels selected when enabled. |
 | **Remember scroll position** | Return to your reading position when reopening the same journal page on this device. |
