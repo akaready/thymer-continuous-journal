@@ -3680,6 +3680,79 @@ ${report}
     return h("label", { class: "tps-opt" }, input, labelEl, descEl);
   }
   __name(optionRow, "optionRow");
+  function numberRow({ label, value, min, max, step = 1, unit, defaultValue, onChange, onReset }) {
+    const clamp = /* @__PURE__ */ __name((next) => {
+      let v = Number.isFinite(next) ? next : Number(value) || 0;
+      if (min != null) v = Math.max(min, v);
+      if (max != null) v = Math.min(max, v);
+      return v;
+    }, "clamp");
+    const input = h("input", {
+      type: "number",
+      class: "tps-num-input",
+      value,
+      min,
+      max,
+      step,
+      onInput: /* @__PURE__ */ __name((e) => {
+        const target = (
+          /** @type {HTMLInputElement} */
+          e.target
+        );
+        onChange && onChange(Number(target.value), e);
+      }, "onInput"),
+      onKeyDown: /* @__PURE__ */ __name((e) => {
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault();
+        const base = Number.isFinite(Number(input.value)) ? Number(input.value) : Number(value) || 0;
+        const direction = e.key === "ArrowUp" ? 1 : -1;
+        input.value = String(clamp(base + direction * step * (e.shiftKey ? 10 : 1)));
+        onChange && onChange(Number(input.value), e);
+      }, "onKeyDown")
+    });
+    const minus = h("button", {
+      type: "button",
+      class: "tps-num-step",
+      "aria-label": "Decrease",
+      onClick: /* @__PURE__ */ __name(() => {
+        const v = Number(input.value) - step;
+        input.value = String(clamp(v));
+        onChange && onChange(Number(input.value));
+      }, "onClick")
+    }, "\u2212");
+    const plus = h("button", {
+      type: "button",
+      class: "tps-num-step",
+      "aria-label": "Increase",
+      onClick: /* @__PURE__ */ __name(() => {
+        const v = Number(input.value) + step;
+        input.value = String(clamp(v));
+        onChange && onChange(Number(input.value));
+      }, "onClick")
+    }, "+");
+    const unitEl = unit ? h("span", { class: "tps-num-unit" }, unit) : null;
+    const reset = defaultValue != null ? h("button", {
+      type: "button",
+      class: "tps-num-reset",
+      hidden: value === defaultValue,
+      onClick: /* @__PURE__ */ __name(() => {
+        input.value = String(defaultValue);
+        onChange && onChange(defaultValue);
+        onReset && onReset();
+      }, "onClick")
+    }, "Reset") : null;
+    const numEl = h("div", { class: "tps-num" }, minus, input, plus, unitEl, reset);
+    if (label) {
+      return h(
+        "div",
+        { class: "tps-num-grid" },
+        h("div", { class: "tps-num-label" }, label),
+        numEl
+      );
+    }
+    return numEl;
+  }
+  __name(numberRow, "numberRow");
   function listRow({ icon, name: name2, controls }) {
     const ctrlChildren = controls == null ? [] : Array.isArray(controls) ? controls : [controls];
     return h(
@@ -4070,6 +4143,13 @@ ${report}
     remember: true,
     oldestFirst: false,
     escapeToCollapse: true,
+    writingSpace: false,
+    spacePx: 50,
+    rangeMenu: true,
+    limitPast: false,
+    limitFuture: false,
+    pastDays: 14,
+    futureDays: 7,
     today: "default",
     previous: "Ctrl+[",
     next: "Ctrl+]",
@@ -4090,7 +4170,7 @@ ${report}
         /** @type {Record<string, unknown>} */
         raw[key]
       );
-      if (typeof value === "boolean" && typeof initial === "boolean" || typeof value === "string" && typeof initial === "string" && validShortcut(value)) {
+      if (key === "spacePx" && typeof value === "number" && Number.isSafeInteger(value) && value > 0 || (key === "pastDays" || key === "futureDays") && typeof value === "number" && Number.isSafeInteger(value) && value >= 0 || typeof value === "boolean" && typeof initial === "boolean" || typeof value === "string" && typeof initial === "string" && validShortcut(value)) {
         Object.assign(settings, { [key]: value });
       }
     }
@@ -4135,18 +4215,25 @@ ${report}
   __name(dateFromKey, "dateFromKey");
   function calendarWindow(active, now, records, empty, settings, above, below) {
     const pivot = dayNumber(active), today = dayNumber(now);
+    const bound = /* @__PURE__ */ __name((days) => dayNumber(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 12)), "bound");
+    const first = settings.limitPast ? bound(-settings.pastDays) || -Infinity : -Infinity;
+    const last = settings.limitFuture ? bound(settings.futureDays) || Infinity : Infinity;
+    const within = /* @__PURE__ */ __name((key) => key >= first && key <= last, "within");
     const keys = /* @__PURE__ */ new Set([pivot]);
     if (settings.showToday) keys.add(today);
-    for (const key of records) if (!empty.has(key)) keys.add(key);
+    for (const key of records) if (within(key) && !empty.has(key)) keys.add(key);
+    const start = Math.max(first, Math.min(last, pivot));
+    if (start < today ? settings.emptyPast : start > today && settings.emptyFuture) keys.add(start);
     for (
       const direction of
       /** @type {const} */
       [1, -1]
     ) {
       const count = (direction === (settings.oldestFirst ? -1 : 1) ? above : below) + 2;
-      const cross = direction === 1 ? pivot < today && !settings.emptyPast : pivot > today && !settings.emptyFuture;
-      for (const date of adjacentDates(cross ? now : active, direction, count)) {
+      const cross = direction === 1 ? start < today && !settings.emptyPast : start > today && !settings.emptyFuture;
+      for (const date of adjacentDates(cross ? now : dateFromKey(start), direction, count)) {
         const key = dayNumber(date);
+        if (!within(key)) break;
         if (key < today ? settings.emptyPast : key > today && settings.emptyFuture) keys.add(key);
       }
     }
@@ -4252,6 +4339,16 @@ ${report}
   var ownLine = ":scope > " + LINE_SEL;
   var embeds = ["query", "image", "file", "media", "table", "transclusion"];
   var embeddedRow = embeds.map((type) => ".listitem-" + type).join(",");
+  function writingTail(editor) {
+    const list = editor.querySelector(listSelector);
+    let row = list?.querySelector(":scope > .listview-items")?.lastElementChild;
+    while (row && !row.matches(LISTITEM_SEL)) row = row.previousElementSibling;
+    if (!row) return;
+    const line = row.querySelector(ownLine);
+    const blank = row.matches(".listitem-text, .listitem-empty") && !row.matches(".listitem-ref") && !!line && !line.textContent?.trim() && !line.querySelector(":scope > :not(.lineitem-text, br)");
+    return { guid: row.getAttribute("data-guid"), blank };
+  }
+  __name(writingTail, "writingTail");
   function isKeyboardSink(target) {
     return (
       /** @type {Element|null} */
@@ -4517,6 +4614,9 @@ ${report}
     }
     newer = h("div", { class: "cj-days cj-newer" });
     older = h("div", { class: "cj-days cj-older" });
+    spaceHolder = h("div", { class: "layout-margin cj-days" });
+    /** @type {Destination|undefined} */
+    writing;
     label = h("time", { class: "cj-date", hidden: true });
     /** @type {HTMLElement|null} */
     tabs = null;
@@ -4534,7 +4634,7 @@ ${report}
     /** @type {Map<number, boolean>} */
     expansion = /* @__PURE__ */ new Map();
     get editing() {
-      return !this.collapsed && !this.dateCursor;
+      return !this.collapsed && !this.dateCursor && !this.writing;
     }
     cursorFrame = 0;
     /** @type {Destination['move']} */
@@ -4600,6 +4700,7 @@ ${report}
       this.warn = warn;
       this.guardTaps(this.newer);
       this.guardTaps(this.older);
+      this.guardTaps(this.spaceHolder);
     }
     // Touch browsers can retarget a tap in a gap to a nearby date or task.
     // Check the original point before that adjustment, without blocking pans.
@@ -4727,6 +4828,7 @@ ${report}
       const imagesChanged = this.settings.images !== settings.images;
       const linksChanged = this.settings.backlinks !== settings.backlinks;
       this.settings = settings;
+      if (!settings.writingSpace && this.writing) this.release();
       if (linksChanged) {
         for (const key of this.referenceDays) {
           if (settings.backlinks) this.empty.delete(key);
@@ -4769,6 +4871,7 @@ ${report}
         entry.revision++;
         if (this.dateCursor?.entry === entry) this.clearDateCursor();
         this.images.forget(entry.rows);
+        entry.space?.remove();
         entry.node.remove();
       }
       let parent = this.newer;
@@ -4777,6 +4880,14 @@ ${report}
       for (const entry of this.days) {
         const { node, key, header } = entry;
         this.syncDay(entry);
+        if (this.settings.writingSpace) {
+          const parent2 = key === pivot && !this.collapsed ? this.spaceHolder : node;
+          const space = entry.space ??= this.writingButton(entry);
+          if (space.parentElement !== parent2) parent2.append(space);
+        } else if (entry.space) {
+          entry.space.remove();
+          entry.space = void 0;
+        }
         if (key === this.today) header.setAttribute("aria-current", "date");
         else header.removeAttribute("aria-current");
         const group = Math.floor(key / 100);
@@ -4793,6 +4904,13 @@ ${report}
         }
       }
       const s = this.scroller;
+      if (this.settings.writingSpace) {
+        s.style.setProperty("--cj-write-height", this.settings.spacePx + "px");
+        if (this.spaceHolder.nextElementSibling !== this.older) this.older.before(this.spaceHolder);
+      } else if (this.spaceHolder?.isConnected) {
+        this.spaceHolder.remove();
+        s.style.removeProperty("--cj-write-height");
+      }
       s.classList.toggle("cj-preview", this.collapsed);
       s.classList.toggle("cj-hide-backlinks", !this.settings.backlinks);
       s.classList.toggle("cj-today", this.settings.upcoming && pivot === this.today);
@@ -5131,7 +5249,20 @@ ${report}
       if (anchor === entry) this.focusDate(entry, cursor?.x ?? entry.header.getBoundingClientRect().left);
       else this.fill();
     }
-    /** @param {Entry} entry @param {Pick<Destination,'line'|'offset'|'y'|'move'|'backlinksY'>} [point] */
+    /** @param {Entry} entry */
+    writingButton(entry) {
+      return h("button", {
+        class: "cj-write",
+        type: "button",
+        "aria-label": "Write on " + entry.header.textContent,
+        onClick: /* @__PURE__ */ __name((e) => {
+          if (e.detail > 1 || this.closed || !this.settings.writingSpace || !entry.node.isConnected) return;
+          if (this.writing && dayNumber(this.writing.date) === entry.key) return;
+          this.open(entry, { write: true });
+        }, "onClick")
+      });
+    }
+    /** @param {Entry} entry @param {Pick<Destination,'line'|'offset'|'y'|'move'|'backlinksY'|'write'>} [point] */
     open(entry, point) {
       this.clearDateCursor();
       if (document.activeElement === this.fold) this.fold.blur();
@@ -5148,6 +5279,7 @@ ${report}
       this.layout(false);
       if (switching) {
         this.release();
+        if (dest.write) this.writing = dest;
         this.scroller.scrollTop += entry.header.getBoundingClientRect().top - dest.titleY;
         this.navigate(dest);
         return;
@@ -5161,26 +5293,54 @@ ${report}
       if (event?.type === "pointerdown") this.clearDateCursor();
       if (event) this.interacted = true;
       this.landing = void 0;
+      this.writing = void 0;
       window.cancelAnimationFrame(this.cursorFrame);
       this.scroller.classList.remove("cj-opening");
     }, "release");
+    /** Only an explicit click on the writing space may add a line.
+     * @param {Destination} request */
+    async appendLine(request) {
+      const record = this.record;
+      const items = await record.getLineItems(false);
+      if (this.writing !== request || this.closed || record !== this.record || !this.editor.isConnected) return;
+      const tail = writingTail(this.editor);
+      if (!tail || tail.blank) return;
+      let last;
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (!items[i].parent_guid || items[i].parent_guid === record.guid) {
+          last = items[i];
+          break;
+        }
+      }
+      if (!last) throw new Error("No insertion point");
+      const line = await record.createLineItem(null, last, "text", [], null);
+      if (!line) throw new Error("Could not append a line");
+      return line.guid;
+    }
     // Thymer can restore its own scroll position after navigation. Anchor the
     // header immediately, then the clicked line when the real glyphs arrive.
     /** @param {Entry} active @param {Destination} [dest] */
     align(active, dest) {
       this.release();
       this.landing = dest?.move;
+      if (dest?.write && this.settings.writingSpace) this.writing = dest;
+      let adding = false;
+      let added;
       const start = performance.now();
       let titleY = dest?.titleY;
       const previews = active.rows.querySelectorAll(".cj-image img").length;
       const imagesExpected = !!active.rows.querySelector(".cj-image");
       const expectFooter = this.settings.backlinks && !!active.footer;
-      let waiting = !this.collapsed && dest?.titleY !== void 0 && (expectFooter || imagesExpected);
+      let waiting = !dest?.write && !this.collapsed && dest?.titleY !== void 0 && (expectFooter || imagesExpected);
       let captured = false;
       let placed = false;
       const adjust = /* @__PURE__ */ __name(() => {
         const elapsed = performance.now() - start;
-        if (this.closed || !this.editor.isConnected || elapsed > 600) return this.release();
+        if (this.closed || !this.editor.isConnected) return this.release();
+        if (elapsed > (this.writing ? 2e3 : 600)) {
+          if (this.writing) this.warn("Could not focus the writing line");
+          return this.release();
+        }
         if (waiting) {
           const images = imagesExpected ? this.editor.querySelectorAll(".content-container > listview-editor .listitem-image") : [];
           const ready = [...images].filter((row2) => {
@@ -5196,6 +5356,25 @@ ${report}
         const rect = row ? row.getBoundingClientRect() : null;
         const delta = rect?.height && dest?.y !== void 0 ? rect.top - dest.y : titleY !== void 0 ? active.header.getBoundingClientRect().top - titleY : active.node.getBoundingClientRect().top - this.edge();
         if (Math.abs(delta) > 0.5) this.scroller.scrollTop += delta;
+        if (dest?.write && this.writing === dest && !waiting) {
+          const tail = writingTail(this.editor);
+          if (tail?.blank && (!added || added === tail.guid)) {
+            if (enterDay(this.editor, this.scroller, this.edge(), { step: -1, x: 0 })) {
+              this.writing = void 0;
+              placed = true;
+              titleY = active.header.getBoundingClientRect().top;
+            }
+          } else if (tail && !adding) {
+            adding = true;
+            void this.appendLine(dest).then((guid) => {
+              added = guid;
+            }).catch(() => {
+              if (this.writing !== dest) return;
+              this.release();
+              this.warn("Could not add a writing line");
+            });
+          }
+        }
         if (rect?.height && dest?.line && !placed) {
           placed = placeCaretAtLineOffset(this.editor, dest.line, dest.offset ?? "end");
         }
@@ -5224,7 +5403,7 @@ ${report}
           }
           this.warn("Backlinks are unavailable for this day");
         }
-        if (waiting || elapsed < ((dest?.line || dest?.move) && !placed ? 500 : 100)) {
+        if (this.writing || waiting || elapsed < ((dest?.line || dest?.move) && !placed ? 500 : 100)) {
           this.cursorFrame = window.requestAnimationFrame(adjust);
         } else this.landing = void 0;
       }, "adjust");
@@ -5744,15 +5923,164 @@ ${report}
       const offset = toDay ? 0 : s.scrollTop - this.newer.offsetHeight;
       this.newer.remove();
       this.older.remove();
+      this.spaceHolder.remove();
       this.label.remove();
       this.fold.remove();
-      for (const key of ["--cj-tabs-height", "--cj-start", "--cj-end", "--cj-inset", "--cj-list-top", "--cj-font-size", "--cj-line-height"]) s.style.removeProperty(key);
+      for (const key of ["--cj-tabs-height", "--cj-start", "--cj-end", "--cj-inset", "--cj-list-top", "--cj-font-size", "--cj-line-height", "--cj-write-height"]) s.style.removeProperty(key);
       s.classList.remove("plg-continuous-journal", "cj-today", "cj-preview", "cj-tabs", "cj-hide-backlinks");
       s.scrollTop = Math.max(0, offset);
       this.days = [];
       this.records.clear();
     }
   };
+
+  // controls.js
+  function amount(initial, label, days, save) {
+    const min = days ? 0 : 1;
+    const values = days ? [7, 14, 30] : [25, 50, 100];
+    let current = initial;
+    function select(value) {
+      if (!Number.isSafeInteger(value) || value < min) return;
+      current = value;
+      if (input.valueAsNumber !== value) input.value = String(value);
+      presets.querySelectorAll("button").forEach((tab, i) => tab.setAttribute("aria-pressed", String(values[i] === value)));
+      save(value);
+    }
+    __name(select, "select");
+    const presets = tabs({
+      options: values.map((n) => ({ value: String(n), label: n + (days ? " days" : "px") })),
+      value: String(initial),
+      onChange: /* @__PURE__ */ __name((v) => select(Number(v)), "onChange")
+    });
+    const stepper = numberRow({
+      value: initial,
+      min,
+      unit: days ? void 0 : "px",
+      onChange: /* @__PURE__ */ __name((value, event) => {
+        if (event?.type === "input" && !input.value) return;
+        select(value);
+      }, "onChange")
+    });
+    const input = (
+      /** @type {HTMLInputElement} */
+      stepper.querySelector("input")
+    );
+    input.setAttribute("aria-label", label);
+    input.inputMode = "numeric";
+    input.onblur = () => {
+      input.value = String(current);
+    };
+    if (days) {
+      for (const step of [-7, 7]) {
+        const week = h("button", {
+          type: "button",
+          class: "tps-num-step cj-week-step",
+          "aria-label": label + (step < 0 ? " minus one week" : " plus one week"),
+          onClick: /* @__PURE__ */ __name(() => select(Math.max(0, current + step)), "onClick")
+        }, step < 0 ? "\u22127" : "+7");
+        if (step < 0) stepper.prepend(week);
+        else stepper.append(week);
+      }
+    }
+    return h("div", { class: "tps-opt-group__value cj-space-controls" }, presets, stepper);
+  }
+  __name(amount, "amount");
+  function displayControls(settings, change) {
+    const check = /* @__PURE__ */ __name((key, label) => optionRow({
+      name: key,
+      label,
+      checked: !!settings[key],
+      onChange: /* @__PURE__ */ __name((e) => change({ [key]: (
+        /** @type {HTMLInputElement} */
+        e.target.checked
+      ) }), "onChange")
+    }), "check");
+    const ranges = /* @__PURE__ */ __name(() => [
+      h(
+        "div",
+        { class: "tps-opt-group" },
+        check("limitPast", "Limit past days"),
+        settings.limitPast && amount(settings.pastDays, "Days before today", true, (pastDays) => change({ pastDays }, true)),
+        check("emptyPast", "Show empty past days")
+      ),
+      h(
+        "div",
+        { class: "tps-opt-group" },
+        check("limitFuture", "Limit future days"),
+        settings.limitFuture && amount(settings.futureDays, "Days after today", true, (futureDays) => change({ futureDays }, true)),
+        check("emptyFuture", "Show empty future days")
+      )
+    ], "ranges");
+    const writing = /* @__PURE__ */ __name(() => h(
+      "div",
+      { class: "tps-opt-group" },
+      check("writingSpace", "Add space below each day"),
+      settings.writingSpace && amount(settings.spacePx, "Writing space height in pixels", false, (spacePx) => change({ spacePx }, true))
+    ), "writing");
+    return { check, ranges, writing };
+  }
+  __name(displayControls, "displayControls");
+  function dateMenu(settings, change) {
+    const button = (
+      /** @type {HTMLButtonElement} */
+      h("button", {
+        class: "button-minimal button-small button-minimal-hover cj-range-toggle",
+        type: "button",
+        "aria-label": "Date range",
+        "aria-haspopup": "dialog",
+        "data-tooltip": "Date range"
+      }, "\u2026")
+    );
+    const popup = (
+      /** @type {HTMLElement} */
+      h("div", {
+        class: "tps-panel cj-range-menu",
+        popover: "auto",
+        role: "dialog",
+        "aria-label": "Date range"
+      })
+    );
+    button.popoverTargetElement = popup;
+    const render = /* @__PURE__ */ __name(() => {
+      const { ranges } = displayControls(settings(), (patch, keepInput) => {
+        change(patch);
+        if (!keepInput) render();
+      });
+      popup.replaceChildren(...ranges());
+    }, "render");
+    const position = /* @__PURE__ */ __name(() => {
+      const rect = button.getBoundingClientRect();
+      const width = Math.min(304, window.innerWidth - 16);
+      popup.style.width = width + "px";
+      popup.style.setProperty("--cj-menu-top", Math.round(rect.bottom + 5) + "px");
+      popup.style.right = Math.max(8, Math.min(window.innerWidth - width - 8, window.innerWidth - rect.right)) + "px";
+    }, "position");
+    popup.addEventListener("beforetoggle", (event) => {
+      const opening = (
+        /** @type {ToggleEvent} */
+        event.newState === "open"
+      );
+      button.setAttribute("aria-expanded", String(opening));
+      if (opening) {
+        render();
+        position();
+        window.addEventListener("resize", position);
+      } else window.removeEventListener("resize", position);
+    });
+    document.body.append(popup);
+    return {
+      button,
+      update(visible = settings().continuous && settings().rangeMenu) {
+        if (!visible && popup.matches(":popover-open")) popup.hidePopover();
+        button.hidden = !visible;
+      },
+      destroy() {
+        window.removeEventListener("resize", position);
+        popup.remove();
+      }
+    };
+  }
+  __name(dateMenu, "dateMenu");
 
   // journal.css
   var journal_default = `.panel .panel-plugin-bar-inner:has(> .cj-switch) {
@@ -5776,6 +6104,29 @@ ${report}
 	padding-inline: 9px;
 	white-space: nowrap;
 }
+.panel .cj-switch .cj-range-toggle[hidden] { display: none; }
+.panel .cj-switch .cj-range-toggle {
+	padding-inline: 7px;
+	color: var(--text-muted);
+}
+.panel .cj-switch .cj-range-toggle:is(:hover, [aria-expanded="true"]) {
+	background: var(--panel-bg-color);
+	color: var(--text-default);
+}
+.tps-panel.cj-range-menu {
+	position: fixed;
+	inset: var(--cj-menu-top) auto auto;
+	margin: 0;
+	padding: var(--tps-space-3);
+	height: auto;
+	max-height: calc(100dvh - var(--cj-menu-top) - 8px);
+	background: var(--panel-bg-color);
+	border: 1px solid var(--tps-border);
+	border-radius: var(--tps-radius-md);
+	box-shadow: var(--shadow-medium);
+	overscroll-behavior: contain;
+}
+.cj-range-menu .tps-opt-group + .tps-opt-group { margin-top: var(--tps-space-3); }
 .panel .cj-day-title:hover, .panel .cj-text:hover {
 	color: var(--text-default);
 	background: var(--hover-subtle);
@@ -6016,6 +6367,15 @@ ${report}
 	height: var(--cj-line-height, var(--ed-line-height, 26px));
 	cursor: text;
 }
+.plg-continuous-journal .cj-days .cj-write {
+	display: block;
+	grid-column: 1 / -1;
+	width: 100%;
+	height: var(--cj-write-height);
+	min-height: 0;
+	cursor: text;
+	touch-action: manipulation;
+}
 .plg-continuous-journal .cj-line {
 	position: relative;
 	display: flex;
@@ -6119,8 +6479,21 @@ ${report}
 }
 .plg-continuous-journal-settings :is(.tps-plugin-header-title, .tps-opt-label, .tps-list-row, .tps-tab) { text-wrap: balance; }
 .plg-continuous-journal-settings p { text-wrap: pretty; }
+:is(.plg-continuous-journal-settings, .cj-range-menu) .cj-space-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--tps-space-2) var(--tps-space-4);
+}
+:is(.plg-continuous-journal-settings, .cj-range-menu) .cj-week-step {
+	width: 36px;
+}
 
 @media (any-pointer: coarse) {
+	:is(.plg-continuous-journal-settings, .cj-range-menu) .tps-opt-group .cj-space-controls {
+		margin-left: var(--tps-space-3);
+		padding-right: 0;
+	}
 	.panel .panel-plugin-bar-inner:has(> .cj-switch) {
 		container-type: inline-size;
 	}
@@ -6142,7 +6515,7 @@ ${report}
 			justify-content: space-between;
 			margin-inline: 0;
 		}
-		.panel .cj-switch button { flex: 1; }
+		.panel .cj-switch .view-button { flex: 1; }
 	}
 	@container (max-width: 330px) {
 		.panel .panel-plugin-bar-inner:has(> .cj-switch) > .panel-plugin-bar-buttons { gap: 0; }
@@ -6167,11 +6540,11 @@ ${report}
 	.plg-continuous-journal :is(.cj-task + .cj-task, .cj-task:has(+ .cj-task)) .cj-check input {
 		min-height: var(--cj-line-height, var(--ed-line-height, 26px));
 	}
-	.plg-continuous-journal-settings :is(.tps-opt, .tps-tab, .tps-key-chip, .tps-key-clear, .tps-num-reset) {
+	:is(.plg-continuous-journal-settings, .cj-range-menu) :is(.tps-opt, .tps-tab, .tps-key-chip, .tps-key-clear, .tps-num-reset, .tps-num-input, .tps-num-step) {
 		min-height: 44px;
 		align-items: center;
 	}
-	.plg-continuous-journal-settings .tps-key-clear { min-width: 44px; }
+	:is(.plg-continuous-journal-settings, .cj-range-menu) :is(.tps-key-clear, .tps-num-step) { min-width: 44px; }
 	.plg-continuous-journal-settings .tps-list-name { white-space: normal; }
 }
 @media (any-pointer: coarse) and (max-width: 480px) {
@@ -6184,7 +6557,7 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.1.3";
+  var PLUGIN_VERSION = "1.2.0";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";
@@ -6300,7 +6673,7 @@ ${report}
     }
     /** @param {Event} event */
     inControl(event) {
-      return event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, .tps-panel, .sidebar, [role="textbox"], .cj-text[tabindex], .cj-text a[href]')) || modalOpen() || document.querySelector(".tps-key-chip[data-capturing]");
+      return event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, .tps-panel, .cj-range-toggle, .sidebar, [role="textbox"], .cj-text[tabindex], .cj-text a[href]')) || modalOpen() || document.querySelector(".tps-key-chip[data-capturing]");
     }
     // Thymer routes input through a keyboard sink outside the editor DOM.
     // In preview mode focus belongs to the date, never the hidden caret.
@@ -6318,6 +6691,7 @@ ${report}
       const panel2 = this.ui.getActivePanel();
       const pane = panel2 && this.panes.get(panel2.getId());
       if (!pane || !panel2.isActive()) return;
+      if (pane.menu.button.getAttribute("aria-expanded") === "true") return;
       const pending = this.pending.get(panel2.getId());
       if (!pane.editor.isConnected && !pending?.move) return;
       const action = shortcut(this.settings, event, !!pane.feed, !!pane.feed?.editing);
@@ -6390,6 +6764,7 @@ ${report}
       const pane = this.panes.get(id);
       if (!pane) return;
       pane.observer.disconnect();
+      pane.menu.destroy();
       pane.control.remove();
       pane.feed?.close();
       this.panes.delete(id);
@@ -6443,6 +6818,8 @@ ${report}
           onClick: /* @__PURE__ */ __name(() => this.choose(mode.value === "continuous", pane), "onClick")
         }, mode.label));
       }
+      const menu = dateMenu(() => this.settings, (patch) => this.update(patch));
+      control.append(menu.button);
       const attach = /* @__PURE__ */ __name(() => {
         if (!pane.editor.isConnected || control.isConnected && !pane.feed) return;
         const currentBar = scroller.querySelector(":scope > .panel-bar");
@@ -6456,7 +6833,7 @@ ${report}
       const observer = new MutationObserver((changes) => {
         if (changes.some((change) => change.target !== pane.feed?.label)) attach();
       });
-      const pane = { panel: panel2, editor, record, scroller, control, observer, attach, feed: null };
+      const pane = { panel: panel2, editor, record, scroller, control, menu, observer, attach, feed: null };
       this.panes.set(id, pane);
       attach();
       this.render(pane, point);
@@ -6466,6 +6843,7 @@ ${report}
       const id = pane.panel.getId();
       if (this.panes.get(id) !== pane) return;
       const failed = /* @__PURE__ */ __name(() => {
+        if (pane.feed?.writing === dest) pane.feed.release();
         if (this.pending.get(id) === dest) this.pending.delete(id);
         this.warn("Could not open that day");
       }, "failed");
@@ -6490,7 +6868,9 @@ ${report}
     }
     /** @param {Pane} pane @param {Destination} [destination] */
     render(pane, destination) {
+      pane.menu.update();
       for (const b of pane.control.querySelectorAll("button")) {
+        if (b === pane.menu.button) continue;
         b.setAttribute("aria-pressed", String(this.continuous === (b.value === "continuous")));
       }
       if (!this.continuous) {
@@ -6520,10 +6900,10 @@ ${report}
       this.apply();
       if (pane && dest && dest.guid !== pane.record.guid) this.navigate(pane, dest);
     }
-    apply() {
+    apply(repaintSettings = true) {
       this.settings = normalizeSettings(this._settingsStore.get());
       for (const pane of this.panes.values()) this.render(pane);
-      this.renderSettings();
+      if (repaintSettings) this.renderSettings();
     }
     async openSettings() {
       if (this.opening || this.settingsRoot?.isConnected) return;
@@ -6560,15 +6940,6 @@ ${report}
       if (!root?.isConnected) return;
       const store = this._settingsStore;
       const s = this.settings;
-      const check = /* @__PURE__ */ __name((key, label) => optionRow({
-        name: key,
-        label,
-        checked: !!s[key],
-        onChange: /* @__PURE__ */ __name((e) => this.update({ [key]: (
-          /** @type {HTMLInputElement} */
-          e.target.checked
-        ) }), "onChange")
-      }), "check");
       const options = section({
         label: "Options",
         body: [
@@ -6597,6 +6968,12 @@ ${report}
           this.cancelSettle = store.settleAfterPush({ onAdopt: /* @__PURE__ */ __name(() => this.apply(), "onAdopt"), refreshPill: /* @__PURE__ */ __name(() => this.renderSettings(), "refreshPill") });
         }, "onPush")
       };
+      const { check, writing, ranges } = displayControls(s, (patch, keepInput) => {
+        if (!keepInput) return this.update(patch);
+        store.update(patch);
+        this.apply(false);
+        root.querySelector(".tps-scope")?.replaceWith(scopeCluster({ ...scope, diverged: store.isDiverged() }));
+      });
       root.replaceChildren(settingsPanelShell({
         pluginClass: "plg-continuous-journal-settings",
         conf: this.getConfiguration(),
@@ -6614,9 +6991,11 @@ ${report}
         scope,
         sections: [
           options,
+          section({ label: "Date range", body: [
+            check("rangeMenu", "Show date range menu beside Continuous"),
+            ...ranges()
+          ] }),
           section({ label: "Display", body: [
-            check("emptyPast", "Show empty past days"),
-            check("emptyFuture", "Show empty future days"),
             check("showToday", "Always show today"),
             check("compact", "Compact empty days"),
             check("compactCollapsed", "Compact collapsed days"),
@@ -6625,6 +7004,7 @@ ${report}
             check("backlinks", "Show backlinks"),
             check("upcoming", "Show Upcoming on today\u2019s page")
           ] }),
+          section({ label: "Writing space", body: [writing()] }),
           section({ label: "Navigation", body: [
             tabs({
               options: [{ label: "Newest first", value: "newest" }, { label: "Oldest first", value: "oldest" }],

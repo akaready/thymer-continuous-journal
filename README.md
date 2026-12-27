@@ -31,6 +31,8 @@ Nested outlines start folded in previews. When you leave a day, its preview keep
 - **Follow a link** from a preview, or click a day’s backlink count to open its references in Thymer.
 - **Collapse a day** by clicking its title again or pressing **Esc** in the editor. By default, its text, tasks, and images remain visible in preview.
 - **Visit a blank date** with the arrow keys. Press **Enter** on the title when you want to write. Browsing alone leaves the date unwritten.
+- **Choose a date range** from **…** beside **Continuous**. Limit past and future days separately. Pick 7, 14, or 30 days, type a number, or adjust by one day or one week. Zero hides that direction. The range follows today and keeps the day you’re editing open.
+- **Write below a day** by turning on **Add space below each day**. Click or tap anywhere in the gap to start one plain-text line. If the last line is already blank, the cursor lands there. Changing the gap height never adds lines to your journal.
 - **Fold Upcoming** by clicking anywhere on its heading when today’s editor is open. The section appears when Thymer has results to show.
 
 The view uses your existing journal pages. Images load as you scroll nearby. The native editor shows full attachments, live queries, and other interactive blocks.
@@ -57,6 +59,8 @@ Open the command palette and choose **Plugin: Continuous Journal**.
 | Setting | What it changes |
 | --- | --- |
 | **Newest first** or **Oldest first** | Puts earlier dates below or above the current day. |
+| **Show date range menu beside Continuous** | Show or hide the toolbar menu. The same controls are always available in settings. |
+| **Limit past days** and **Limit future days** | Both start off. When enabled, the starting values are 14 days before today and 7 days after. |
 | **Show empty past days** and **Show empty future days** | Choose independently which gaps appear in the scroll. |
 | **Compact empty days** | Uses smaller titles for unwritten days. On by default. |
 | **Compact collapsed days** | Reduce a populated day to just its title when you collapse it. Off by default. |
@@ -64,6 +68,7 @@ Open the command palette and choose **Plugin: Continuous Journal**.
 | **Show images in previews** | Turn off to show filenames instead. |
 | **Show backlinks** | Show backlink counts in previews and the open day. On compact days with no notes, the count sits beside the date. |
 | **Show Upcoming on today’s page** | Choose whether to include the section. |
+| **Add space below each day** | Adds a clickable gap under every visible day. Choose 25, 50, or 100 pixels or enter a custom height. Off by default, with 50 pixels selected when enabled. |
 | **Remember scroll position** | Return to your reading position when reopening the same journal page on this device. |
 
 Under **Shortcuts**, change the date bindings or assign keys to **Toggle journal view**, **Toggle Upcoming**, and **Toggle backlinks**. These shortcuts start unassigned. Settings take effect immediately. Use the device controls in the panel header to share settings across devices or return to your shared preferences.
