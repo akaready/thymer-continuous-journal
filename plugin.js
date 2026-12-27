@@ -4129,8 +4129,16 @@ ${report}
     return d.getFullYear() * 1e4 + (d.getMonth() + 1) * 100 + d.getDate();
   }
   __name(dayNumber, "dayNumber");
+  var dayHeadingLevels = [1, 2, 3, 4];
   var defaults = {
     continuous: false,
+    dayHeading: 2,
+    customHeadingGap: false,
+    headingGapPx: 10,
+    daySeparator: "none",
+    monthAlign: "center",
+    monthSizePx: 13,
+    doubleMonthLine: false,
     emptyPast: true,
     emptyFuture: false,
     showToday: true,
@@ -4171,7 +4179,12 @@ ${report}
         /** @type {Record<string, unknown>} */
         raw[key]
       );
-      if (key === "spacePx" && typeof value === "number" && Number.isSafeInteger(value) && value > 0 || (key === "pastDays" || key === "futureDays") && typeof value === "number" && Number.isSafeInteger(value) && value >= 0 || typeof value === "boolean" && typeof initial === "boolean" || typeof value === "string" && typeof initial === "string" && validShortcut(value)) {
+      if (key === "daySeparator" || key === "monthAlign") {
+        const choices = key === "daySeparator" ? ["none", "blank", "line"] : ["left", "center", "right"];
+        if (typeof value === "string" && choices.includes(value)) settings[key] = value;
+        continue;
+      }
+      if (key === "dayHeading" && typeof value === "number" && dayHeadingLevels.includes(value) || (key === "spacePx" || key === "monthSizePx") && typeof value === "number" && Number.isSafeInteger(value) && value > 0 || (key === "pastDays" || key === "futureDays" || key === "headingGapPx") && typeof value === "number" && Number.isSafeInteger(value) && value >= 0 || typeof value === "boolean" && typeof initial === "boolean" || typeof value === "string" && typeof initial === "string" && validShortcut(value)) {
         Object.assign(settings, { [key]: value });
       }
     }
@@ -4961,10 +4974,20 @@ ${report}
         if (key === this.today) header.setAttribute("aria-current", "date");
         else header.removeAttribute("aria-current");
         const group = Math.floor(key / 100);
-        const divider = node.querySelector(".cj-month");
-        if (this.settings.months && month && group !== month) {
-          if (!divider) node.prepend(h("div", { class: "cj-month" }, monthFormat.format(entry.date)));
-        } else divider?.remove();
+        const marker = !month ? "none" : this.settings.months && group !== month ? "month" : this.settings.daySeparator;
+        const divider = node.querySelector(":scope > [data-cj-marker]");
+        if ((divider?.getAttribute("data-cj-marker") || "none") !== marker) {
+          divider?.remove();
+          if (marker === "month") {
+            node.prepend(h(
+              "div",
+              { class: "cj-month", dataset: { cjMarker: marker } },
+              h("span", null, monthFormat.format(entry.date))
+            ));
+          } else if (marker !== "none") {
+            node.prepend(h("div", { class: "cj-separator", dataset: { cjMarker: marker }, "aria-hidden": "true" }));
+          }
+        }
         month = group;
         if (cursor !== node) parent.insertBefore(node, cursor);
         cursor = node.nextElementSibling;
@@ -4974,6 +4997,12 @@ ${report}
         }
       }
       const s = this.scroller;
+      if (this.settings.customHeadingGap) s.style.setProperty("--cj-heading-gap", this.settings.headingGapPx + "px");
+      else s.style.removeProperty("--cj-heading-gap");
+      s.style.setProperty("--cj-month-size", this.settings.monthSizePx + "px");
+      s.classList.toggle("cj-month-left", this.settings.monthAlign === "left");
+      s.classList.toggle("cj-month-right", this.settings.monthAlign === "right");
+      s.classList.toggle("cj-month-double", this.settings.doubleMonthLine);
       if (this.settings.writingSpace) {
         s.style.setProperty("--cj-write-height", this.settings.spacePx + "px");
         if (this.spaceHolder.nextElementSibling !== this.older) this.older.before(this.spaceHolder);
@@ -5712,7 +5741,7 @@ ${report}
       const rows = h("div", { class: "cj-rows " + INLINE_PREVIEW_CLASS });
       const entry = { date, key, node, rows, header: h("button", { type: "button", class: "cj-day-title" }), revision: 0 };
       const title = dateFormat.format(date).replace(/\s+(\S+)$/, "\xA0$1");
-      entry.header.textContent = title;
+      entry.header.append(h("span", null, title));
       entry.header.onclick = () => this.toggle(entry);
       node.append(entry.header, rows);
       return entry;
@@ -5728,6 +5757,9 @@ ${report}
       const compact = collapsed || (blank || linksOnly) && this.settings.compact && !expanded && (key !== this.today || expanded === false);
       const inline = linksOnly && compact && !collapsed;
       header.setAttribute("aria-expanded", String(this.isExpanded(key)));
+      for (const level of dayHeadingLevels) {
+        header.classList.toggle("heading-h" + level, !compact && this.settings.dayHeading === level);
+      }
       node.classList.toggle("cj-compact", compact);
       node.classList.toggle("cj-links-only", inline);
       entry.rows.hidden = compact && !inline;
@@ -6134,8 +6166,8 @@ ${report}
       this.spaceHolder.remove();
       this.label.remove();
       this.fold.remove();
-      for (const key of ["--cj-tabs-height", "--cj-start", "--cj-end", "--cj-inset", "--cj-list-top", "--cj-font-size", "--cj-line-height", "--cj-write-height"]) s.style.removeProperty(key);
-      s.classList.remove("plg-continuous-journal", "cj-today", "cj-preview", "cj-tabs", "cj-hide-backlinks", "cj-hover-rows");
+      for (const key of ["--cj-tabs-height", "--cj-start", "--cj-end", "--cj-inset", "--cj-list-top", "--cj-font-size", "--cj-line-height", "--cj-write-height", "--cj-heading-gap", "--cj-month-size"]) s.style.removeProperty(key);
+      s.classList.remove("plg-continuous-journal", "cj-today", "cj-preview", "cj-tabs", "cj-hide-backlinks", "cj-hover-rows", "cj-month-left", "cj-month-right", "cj-month-double");
       s.scrollTop = Math.max(0, offset);
       this.days = [];
       this.records.clear();
@@ -6143,9 +6175,16 @@ ${report}
   };
 
   // controls.js
-  function amount(initial, label, days, save) {
-    const min = days ? 0 : 1;
-    const values = days ? [7, 14, 30] : [25, 50, 100];
+  var presetsByType = {
+    days: [7, 14, 30],
+    writing: [25, 50, 100],
+    gap: [0, 10, 20],
+    month: [13, 16, 20]
+  };
+  function amount(initial, label, kind, save) {
+    const days = kind === "days";
+    const min = days || kind === "gap" ? 0 : 1;
+    const values = presetsByType[kind];
     let current = initial;
     function select(value) {
       if (!Number.isSafeInteger(value) || value < min) return;
@@ -6208,14 +6247,14 @@ ${report}
         "div",
         { class: "tps-opt-group" },
         check("limitPast", "Limit past days"),
-        settings.limitPast && amount(settings.pastDays, "Days before today", true, (pastDays) => change({ pastDays }, true)),
+        settings.limitPast && amount(settings.pastDays, "Days before today", "days", (pastDays) => change({ pastDays }, true)),
         check("emptyPast", "Show empty past days")
       ),
       h(
         "div",
         { class: "tps-opt-group" },
         check("limitFuture", "Limit future days"),
-        settings.limitFuture && amount(settings.futureDays, "Days after today", true, (futureDays) => change({ futureDays }, true)),
+        settings.limitFuture && amount(settings.futureDays, "Days after today", "days", (futureDays) => change({ futureDays }, true)),
         check("emptyFuture", "Show empty future days")
       )
     ], "ranges");
@@ -6223,15 +6262,27 @@ ${report}
       "div",
       { class: "tps-opt-group" },
       check("writingSpace", "Add space below each day"),
-      settings.writingSpace && amount(settings.spacePx, "Writing space height in pixels", false, (spacePx) => change({ spacePx }, true))
+      settings.writingSpace && amount(settings.spacePx, "Writing space height in pixels", "writing", (spacePx) => change({ spacePx }, true))
     ), "writing");
+    const headingGap = /* @__PURE__ */ __name(() => h(
+      "div",
+      { class: "tps-opt-group" },
+      check("customHeadingGap", "Custom gap below heading"),
+      settings.customHeadingGap && amount(settings.headingGapPx, "Gap below heading in pixels", "gap", (headingGapPx) => change({ headingGapPx }, true))
+    ), "headingGap");
+    const monthSize = /* @__PURE__ */ __name(() => h(
+      "div",
+      { class: "tps-opt-group" },
+      h("div", { class: "tps-num-label" }, "Month text size"),
+      amount(settings.monthSizePx, "Month text size in pixels", "month", (monthSizePx) => change({ monthSizePx }, true))
+    ), "monthSize");
     const order = /* @__PURE__ */ __name(() => tabs({
       options: [{ label: "Newest first", value: "newest" }, { label: "Oldest first", value: "oldest" }],
       value: settings.oldestFirst ? "oldest" : "newest",
       onChange: /* @__PURE__ */ __name((v) => change({ oldestFirst: v === "oldest" }), "onChange")
     }), "order");
     const backlinks = /* @__PURE__ */ __name(() => check("backlinks", "Show backlinks"), "backlinks");
-    return { check, ranges, writing, order, backlinks };
+    return { check, ranges, writing, headingGap, monthSize, order, backlinks };
   }
   __name(displayControls, "displayControls");
   function viewMenu(settings, change) {
@@ -6563,24 +6614,23 @@ ${report}
 	align-items: center;
 	column-gap: 8px;
 }
-.plg-continuous-journal .cj-links-only > .cj-month { grid-column: 1 / -1; }
+.plg-continuous-journal .cj-links-only > [data-cj-marker] { grid-column: 1 / -1; }
 .plg-continuous-journal .cj-days .cj-links-only .cj-backlinks { margin-block: 0 4px; }
 .plg-continuous-journal .cj-text a[href] { cursor: pointer; }
 .plg-continuous-journal .cj-days .cj-day-title {
 	display: block;
 	width: 100%;
-	font-size: 1.35em;
-	font-weight: 600;
 	line-height: 1.25;
+	overflow-wrap: anywhere;
 	text-wrap: balance;
-	margin: 0 0 10px;
+	margin: 0 0 var(--cj-heading-gap, 10px);
 }
 .plg-continuous-journal .cj-days .cj-day-title:is(:hover, [aria-current="date"]) { color: var(--logo-color); }
 .plg-continuous-journal .cj-days .cj-day-title.cj-date-cursor {
 	position: relative;
 	color: var(--logo-color);
 }
-.plg-continuous-journal .cj-day-title.cj-date-cursor::after {
+.plg-continuous-journal .cj-day-title.cj-date-cursor > span::after {
 	content: "";
 	position: absolute;
 	width: 0.5em;
@@ -6681,14 +6731,25 @@ ${report}
 	margin-bottom: 4px;
 }
 .plg-continuous-journal .cj-days .cj-compact .cj-day-title:hover { color: var(--logo-color); }
+.plg-continuous-journal .cj-separator[data-cj-marker="blank"] {
+	height: var(--cj-line-height, var(--ed-line-height, 26px));
+}
+.plg-continuous-journal .cj-separator[data-cj-marker="line"] {
+	height: 1px;
+	margin-bottom: 12px;
+	background: var(--thin-divider-color);
+}
 .plg-continuous-journal .cj-month {
 	display: flex;
 	align-items: center;
 	gap: 12px;
 	margin: 12px 0 16px;
-	font-size: 13px;
+	font-size: var(--cj-month-size, 13px);
 	font-weight: 600;
-	white-space: nowrap;
+	line-height: max(1.2em, var(--cj-line-height, var(--ed-line-height, 26px)));
+	text-align: center;
+	text-wrap: balance;
+	overflow-wrap: anywhere;
 	color: var(--text-muted);
 }
 .plg-continuous-journal .cj-month::before,
@@ -6698,6 +6759,17 @@ ${report}
 	background: var(--thin-divider-color);
 	flex: 1;
 }
+.plg-continuous-journal.cj-month-double .cj-month::before,
+.plg-continuous-journal.cj-month-double .cj-month::after {
+	box-sizing: border-box;
+	height: 5px;
+	border-block: 1px solid var(--thin-divider-color);
+	background: transparent;
+}
+.plg-continuous-journal.cj-month-left .cj-month { text-align: left; }
+.plg-continuous-journal.cj-month-right .cj-month { text-align: right; }
+.plg-continuous-journal.cj-month-left .cj-month::before,
+.plg-continuous-journal.cj-month-right .cj-month::after { display: none; }
 .plg-continuous-journal-settings .tps-section-label {
 	display: flex;
 	align-items: center;
@@ -6710,6 +6782,7 @@ ${report}
 }
 .plg-continuous-journal-settings :is(.tps-plugin-header-title, .tps-opt-label, .tps-list-row, .tps-tab) { text-wrap: balance; }
 .plg-continuous-journal-settings p { text-wrap: pretty; }
+.plg-continuous-journal-settings .tps-tabs + .tps-opt-group { margin-top: var(--tps-space-2); }
 :is(.plg-continuous-journal-settings, .cj-range-menu) .cj-space-controls {
 	display: flex;
 	flex-wrap: wrap;
@@ -6759,6 +6832,7 @@ ${report}
 	}
 	.plg-continuous-journal .cj-days .cj-day { padding-top: 12px; }
 	.plg-continuous-journal .cj-days .cj-compact { padding-top: 0; }
+	.plg-continuous-journal .cj-compact > .cj-separator[data-cj-marker="line"] { margin-block: 6px; }
 	.plg-continuous-journal .cj-days .cj-links-only .cj-backlinks { margin-block: 0; }
 	.plg-continuous-journal .cj-links-only .references-toggle { min-width: 44px; min-height: 44px; }
 	.plg-continuous-journal .cj-days .cj-day-title,
@@ -6766,6 +6840,9 @@ ${report}
 		min-height: 44px;
 		margin-bottom: 0;
 		touch-action: manipulation;
+	}
+	.plg-continuous-journal .cj-days .cj-day:not(.cj-compact) .cj-day-title {
+		margin-bottom: var(--cj-heading-gap, 0px);
 	}
 	.plg-continuous-journal .cj-task .cj-check input {
 		inset: 50% -1ch auto auto;
@@ -6780,11 +6857,10 @@ ${report}
 		min-height: 44px;
 		align-items: center;
 	}
-	:is(.plg-continuous-journal-settings, .cj-range-menu) :is(.tps-key-clear, .tps-num-step) { min-width: 44px; }
+	:is(.plg-continuous-journal-settings, .cj-range-menu) :is(.tps-key-clear, .tps-num-step, .tps-tab) { min-width: 44px; }
 	.plg-continuous-journal-settings .tps-list-name { white-space: normal; }
 }
 @media (any-pointer: coarse) and (max-width: 480px) {
-	.plg-continuous-journal .cj-days .cj-day-title { font-size: 1.125em; }
 	.panel .panel-plugin-bar:has(.cj-switch) > .layout-margin {
 		width: clamp(100% - 32px, 304px, 100% - 16px);
 		margin-inline: auto;
@@ -6793,7 +6869,7 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.3.0";
+  var PLUGIN_VERSION = "1.5.0";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";
@@ -7230,7 +7306,7 @@ ${report}
           this.cancelSettle = store.settleAfterPush({ onAdopt: /* @__PURE__ */ __name(() => this.apply(), "onAdopt"), refreshPill: /* @__PURE__ */ __name(() => this.renderSettings(), "refreshPill") });
         }, "onPush")
       };
-      const { check, writing, ranges, order, backlinks } = displayControls(s, (patch, keepInput) => {
+      const { check, writing, headingGap, monthSize, ranges, order, backlinks } = displayControls(s, (patch, keepInput) => {
         if (!keepInput) return this.update(patch);
         store.update(patch);
         this.apply(false);
@@ -7257,12 +7333,36 @@ ${report}
             check("rangeMenu", "Show view menu beside Continuous"),
             ...ranges()
           ] }),
+          section({ label: "Day heading size", body: [
+            tabs({
+              options: dayHeadingLevels.map((level) => ({ value: String(level), label: "H" + level })),
+              value: String(s.dayHeading),
+              onChange: /* @__PURE__ */ __name((v) => this.update({ dayHeading: Number(v) }), "onChange")
+            }),
+            headingGap()
+          ] }),
+          section({ label: "Between days", body: [
+            tabs({
+              options: [{ value: "none", label: "None" }, { value: "blank", label: "Blank line" }, { value: "line", label: "Divider" }],
+              value: s.daySeparator,
+              onChange: /* @__PURE__ */ __name((daySeparator) => this.update({ daySeparator }), "onChange")
+            })
+          ] }),
+          section({ label: "Month markers", body: [
+            check("months", "Show month dividers"),
+            s.months && check("doubleMonthLine", "Double line"),
+            s.months && tabs({
+              options: [{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }],
+              value: s.monthAlign,
+              onChange: /* @__PURE__ */ __name((monthAlign) => this.update({ monthAlign }), "onChange")
+            }),
+            s.months && monthSize()
+          ] }),
           section({ label: "Display", body: [
             check("showToday", "Always show today"),
             check("compact", "Compact empty days"),
             check("compactCollapsed", "Compact collapsed days"),
             check("hoverRows", "Highlight rows on hover"),
-            check("months", "Show month dividers"),
             check("images", "Show images in previews"),
             backlinks(),
             check("upcoming", "Show Upcoming on today\u2019s page")

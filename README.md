@@ -62,10 +62,14 @@ Open the command palette and choose **Plugin: Continuous Journal**.
 | **Show view menu beside Continuous** | Show or hide the toolbar menu. The same controls are always available in settings. |
 | **Limit past days** and **Limit future days** | Both start off. When enabled, the starting values are 14 days before today and 7 days after. |
 | **Show empty past days** and **Show empty future days** | Choose independently which gaps appear in the scroll. |
+| **Day heading size** | Choose H1, H2, H3, or H4 for full-size date titles. H1 is largest and H2 is the default. Compact dates keep their smaller size. |
+| **Custom gap below heading** | Set the space between a full-size date title and its first line. Use a preset (0, 10, or 20px) or enter your own value. |
+| **Between days** | Choose no extra separation, a blank line, or a thin divider. This changes the view without adding lines to your entries. |
+| **Month markers** | Choose single or double lines, left, center, or right alignment, and a text size in pixels. A month marker replaces the usual separator at a month boundary. |
 | **Compact empty days** | Uses smaller titles for unwritten days. On by default. |
 | **Compact collapsed days** | Reduce a populated day to just its title when you collapse it. Off by default. |
 | **Highlight rows on hover** | Add a background when you hover over a date or preview line. Off by default. |
-| **Always show today** and **Show month dividers** | Keep today in the list and mark month boundaries. |
+| **Always show today** | Keep today in the list even when it has no notes. |
 | **Show images in previews** | Turn off to show filenames instead. |
 | **Show backlinks** | Show day and line backlink counts. On compact days with no notes, the day count sits beside the date. |
 | **Show Upcoming on today’s page** | Choose whether to include the section. |

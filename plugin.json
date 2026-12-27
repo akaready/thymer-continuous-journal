@@ -7,7 +7,7 @@
 	"homepage": "https://akaready.com",
 	"repository": "https://github.com/akaready/thymer-continuous-journal",
 	"coffee": "https://buymeacoffee.com/akaready",
-	"version": "1.3.0",
+	"version": "1.5.0",
 	"instructions": "Open Journal and choose Continuous beside the day controls. Click an entry to edit it in place. Choose Day to return to a single date.",
 	"__source_repo": "https://github.com/akaready/thymer-continuous-journal",
 	"__source_files": {
