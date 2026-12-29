@@ -23,9 +23,11 @@ For a manual install, create a **global plugin**. Paste <a href="./plugin.json">
 
 ## 📖 Reading and writing
 
-Click a date or a line to open that day in Thymer’s editor. You can leave several dates expanded as you move around. Only one day has the editing caret at a time.
+Click a line or the space beside it to put the cursor there. You can leave several dates expanded as you move around. Only one day has the editing caret at a time.
 
-Nested outlines start folded in previews. When you leave a day, its preview keeps the sections you had open in the editor. Click the chevron beside a parent line to show or hide its children. Columns follow Thymer’s layout and stack on phones. The preview loads nearby dates as you scroll. You can open a long transcript and read all the way to the end.
+While Continuous is active, the window title stays on **Journal** and your workspace name. Recently viewed days and images stay available as you scroll back. Smaller windows keep fewer previews in memory.
+
+Nested outlines start folded in previews. When you leave a day, its preview keeps the sections you had open in the editor. Click the chevron beside a parent line to show or hide its children. Columns follow Thymer’s layout and stack on phones. Long transcripts load in sections as you scroll.
 
 - **Check off a task** directly in a preview. Scheduled tasks update the original task, and the arrow beside one takes you to its source.
 - **Follow a link** from a preview, or click a day’s backlink count to open its references in Thymer.
@@ -33,7 +35,7 @@ Nested outlines start folded in previews. When you leave a day, its preview keep
 - **Visit a blank date** with the arrow keys. Press **Enter** to reveal the day, then **↓** to start writing. Browsing alone leaves the date unwritten.
 - **Open View options** from **…** beside **Continuous** to change date order, writing space, and backlink visibility as you read.
 - **Choose a date range** in that same menu. Limit past and future days separately. Pick 7, 14, or 30 days, type a number, or adjust by one day or one week. Zero hides that direction. The range follows today and keeps the day you’re editing open.
-- **Write below a day** by turning on **Add space below each day**. Click or tap anywhere in the gap to start one plain-text line. If the last line is already blank, the cursor lands there. Changing the gap height never adds lines to your journal.
+- **Write below a day** with one click or tap in the gap under its title or last note, even when the day is collapsed. The cursor lands on the last blank line or starts one new line. Use **Add space below each day** for a larger target.
 - **Fold Upcoming** by clicking anywhere on its heading when today’s editor is open. The section appears when Thymer has results to show.
 
 The view uses your existing journal pages. Images load as you scroll nearby. The native editor shows full attachments, live queries, and other interactive blocks.
@@ -73,7 +75,7 @@ Open the command palette and choose **Plugin: Continuous Journal**.
 | **Show images in previews** | Turn off to show filenames instead. |
 | **Show backlinks** | Show day and line backlink counts. On compact days with no notes, the day count sits beside the date. |
 | **Show Upcoming on today’s page** | Choose whether to include the section. |
-| **Add space below each day** | Adds a clickable gap under every visible day. Choose 25, 50, or 100 pixels or enter a custom height. Off by default, with 50 pixels selected when enabled. |
+| **Add space below each day** | Enlarge the existing writing area by 25, 50, or 100 pixels or enter a custom height. The normal gap stays clickable when this is off. |
 | **Remember scroll position** | Return to your reading position when reopening the same journal page on this device. |
 
 Under **Shortcuts**, change the date bindings or assign keys to **Toggle journal view**, **Toggle Upcoming**, and **Toggle backlinks**. These shortcuts start unassigned. Settings take effect immediately. Use the device controls in the panel header to share settings across devices or return to your shared preferences.

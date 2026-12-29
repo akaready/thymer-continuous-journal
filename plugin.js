@@ -3922,48 +3922,6 @@ ${report}
     return !!doc.querySelector(MODAL_SEL);
   }
   __name(modalOpen, "modalOpen");
-  function textPositionAtPoint(x, y, doc = document) {
-    try {
-      const d = (
-        /** @type {any} */
-        doc
-      );
-      if (typeof d.caretRangeFromPoint === "function") {
-        const r = d.caretRangeFromPoint(x, y);
-        if (r && r.startContainer && r.startContainer.nodeType === Node.TEXT_NODE) {
-          return { node: (
-            /** @type {Text} */
-            r.startContainer
-          ), offset: r.startOffset };
-        }
-        return null;
-      }
-      if (typeof d.caretPositionFromPoint === "function") {
-        const p = d.caretPositionFromPoint(x, y);
-        if (p && p.offsetNode && p.offsetNode.nodeType === Node.TEXT_NODE) {
-          return { node: (
-            /** @type {Text} */
-            p.offsetNode
-          ), offset: p.offset };
-        }
-      }
-    } catch {
-    }
-    return null;
-  }
-  __name(textPositionAtPoint, "textPositionAtPoint");
-  function rangeRect(node, start, end) {
-    try {
-      const r = node.ownerDocument.createRange();
-      r.setStart(node, start);
-      r.setEnd(node, end);
-      const rect = r.getClientRects()[0] || r.getBoundingClientRect();
-      return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
-    } catch {
-      return null;
-    }
-  }
-  __name(rangeRect, "rangeRect");
   function synthesizeClick(target, x, y, opts = {}) {
     const shift = !!opts.shift;
     const mouse = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, buttons: 1, shiftKey: shift };
@@ -3977,82 +3935,11 @@ ${report}
     if (!activates) target.dispatchEvent(new MouseEvent("click", { ...mouse, buttons: 0 }));
   }
   __name(synthesizeClick, "synthesizeClick");
-  function placeCaretAt(node, offset) {
-    const parent = node.parentElement;
-    if (!parent) return false;
-    const len = node.data.length;
-    const rect = offset < len ? rangeRect(node, offset, offset + 1) : len > 0 ? rangeRect(node, len - 1, len) : null;
-    if (!rect) return false;
-    const x = offset < len ? rect.left + 1 : rect.right - 1;
-    synthesizeClick(parent, x, rect.top + rect.height / 2);
-    return true;
-  }
-  __name(placeCaretAt, "placeCaretAt");
   function selectionOverlayRects(panelEl) {
     const scope = panelEl.closest(".panel") || panelEl;
     return Array.from(scope.querySelectorAll(SELECTION_OVERLAY_SEL)).map((el2) => el2.getBoundingClientRect()).filter((r) => r.width > 0.5 && r.height > 0.5);
   }
   __name(selectionOverlayRects, "selectionOverlayRects");
-  function lineTextNodes(rowEl) {
-    const out = [];
-    if (!rowEl) return out;
-    try {
-      const line = rowEl.querySelector(LINE_SEL);
-      if (!line) return out;
-      const walker = rowEl.ownerDocument.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const t = (
-          /** @type {Text} */
-          n
-        );
-        if (t.data && t.data.length) out.push(t);
-      }
-    } catch {
-    }
-    return out;
-  }
-  __name(lineTextNodes, "lineTextNodes");
-  function cssEscape(value) {
-    const s = String(value == null ? "" : value);
-    try {
-      if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(s);
-    } catch {
-    }
-    return s.replace(/["\\]/g, "\\$&");
-  }
-  __name(cssEscape, "cssEscape");
-  function rowInEditor(editorEl, guid) {
-    if (!editorEl || !guid) return null;
-    try {
-      const el2 = editorEl.querySelector(`.listitem[data-guid="${cssEscape(guid)}"]`);
-      return el2 instanceof HTMLElement ? el2 : null;
-    } catch {
-      return null;
-    }
-  }
-  __name(rowInEditor, "rowInEditor");
-  function placeCaretAtLineOffset(editorEl, lineGuid, offset) {
-    try {
-      const row = rowInEditor(editorEl, lineGuid);
-      if (!row) return false;
-      const nodes = lineTextNodes(row);
-      if (!nodes.length) return false;
-      let total = 0;
-      for (const node of nodes) total += node.data.length;
-      const wantEnd = offset === "end" || !Number.isFinite(Number(offset));
-      const target = wantEnd ? total : Math.max(0, Math.min(Math.round(Number(offset)), total));
-      let acc = 0;
-      for (const node of nodes) {
-        if (target < acc + node.data.length) return placeCaretAt(node, target - acc);
-        acc += node.data.length;
-      }
-      const last = nodes[nodes.length - 1];
-      return placeCaretAt(last, last.data.length);
-    } catch {
-      return false;
-    }
-  }
-  __name(placeCaretAtLineOffset, "placeCaretAtLineOffset");
 
   // ../../shared/line-segments.js
   function segmentDisplayText(seg) {
@@ -4428,6 +4315,19 @@ ${report}
     return { line, top, height, left: rect.left, right: rect.right, wrapped: rect.height >= 1.5 * height };
   }
   __name(visualLine, "visualLine");
+  function enterLine(row, x = Infinity, dy = Infinity) {
+    const line = row.querySelector(ownLine);
+    if (!line) return false;
+    const box = line.getBoundingClientRect();
+    if (!box.height) return false;
+    synthesizeClick(
+      line,
+      Math.max(box.left + 1, Math.min(x, box.right - 1)),
+      box.top + Math.max(1, Math.min(dy, box.height - 1))
+    );
+    return true;
+  }
+  __name(enterLine, "enterLine");
   function revealCaret(editor, scroller, edge) {
     const list = editor.querySelector(listSelector);
     if (!list?.classList.contains("listview-focus")) return;
@@ -4448,6 +4348,12 @@ ${report}
     if (y >= top && y < top + height) return caret.left;
   }
   __name(exitColumn, "exitColumn");
+  function resumeCaret(editor, move) {
+    if (!isKeyboardSink(editor.ownerDocument.activeElement) || move.again || !Number.isFinite(move.x)) return false;
+    const x = exitColumn(editor, move.step > 0 ? -1 : 1);
+    return x !== void 0 && Math.abs(x - move.x) <= 1;
+  }
+  __name(resumeCaret, "resumeCaret");
   function enterDay(editor, scroller, edge, move) {
     const list = editor.querySelector(listSelector);
     const end = move.step < 0 ? 1 : -1;
@@ -4524,6 +4430,7 @@ ${report}
         if (!photo.uses || !image.naturalWidth) return;
         image.width = image.naturalWidth;
         image.height = image.naturalHeight;
+        photo.bytes = bytes.byteLength + image.naturalWidth * image.naturalHeight * 4;
         photo.image = image;
       } catch {
       } finally {
@@ -4533,6 +4440,18 @@ ${report}
         }
         photo.pending = void 0;
       }
+    }
+    // Charge for both the blob and the decoded pixels. Don't start a
+    // download or hold an unknown-size attachment for the return trip.
+    /** @param {HTMLElement} rows */
+    retainedBytes(rows) {
+      if (!this.slots.size) return 0;
+      let bytes = 0;
+      for (const node of rows.querySelectorAll(".cj-image .cj-text-content")) {
+        const slot = this.slots.get(node);
+        if (slot) bytes += slot.photo.bytes ?? Infinity;
+      }
+      return bytes;
     }
     /** @param {Element} node */
     async show(node) {
@@ -4591,19 +4510,6 @@ ${report}
   var releaseEvents = ["wheel", "pointerdown", "touchmove", "keydown"];
   var backlinkSelector = ":scope > .backrefs-footer .references-toggle";
   var taskStates = { waiting: "blocked", discuss: "question", billable: "dollar", important: "exclaim" };
-  function clickOffset(e) {
-    const pos = textPositionAtPoint(e.clientX, e.clientY);
-    const target = (
-      /** @type {HTMLElement} */
-      e.currentTarget
-    );
-    if (!pos || !target.contains(pos.node)) return Infinity;
-    const range = document.createRange();
-    range.selectNodeContents(target);
-    range.setEnd(pos.node, pos.offset);
-    return range.toString().length;
-  }
-  __name(clickOffset, "clickOffset");
   function reference(guid, label) {
     if (!guid) return label;
     if (!label) return h("span", { dataset: { cjItem: guid } }, "\u2197");
@@ -4676,6 +4582,8 @@ ${report}
     queued;
     /** @type {{node:Element, top:number}|undefined} */
     pin;
+    /** @type {HTMLElement|null} */
+    rail = null;
     label = h("time", { class: "cj-date", hidden: true });
     /** @type {HTMLElement|null} */
     tabs = null;
@@ -4701,7 +4609,7 @@ ${report}
     followUntil = 0;
     /** @type {Destination['move']} */
     landing;
-    /** @type {{entry:Entry, header:HTMLElement, x:number}|undefined} */
+    /** @type {{entry:Entry, header:HTMLElement, x:number, sink?:Element}|undefined} */
     dateCursor;
     userGuid = "";
     positionKey = "";
@@ -4725,6 +4633,7 @@ ${report}
       }
       if (performance.now() < this.followUntil) revealCaret(this.editor, this.scroller, this.edge());
       this.updateLabel();
+      this.syncThumb();
       this.schedulePreviews();
     });
     above = batch;
@@ -4770,17 +4679,24 @@ ${report}
     // Check the original point before that adjustment, without blocking pans.
     /** @param {HTMLElement} group */
     guardTaps(group) {
+      const control = "button, label, a, .cj-text";
       let pressed;
       group.addEventListener("pointerdown", (event) => {
-        pressed = event.pointerType === "touch" ? group.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest("button, label, a, .cj-text") ?? null : void 0;
+        const hit = event.pointerType === "touch" ? group.ownerDocument.elementFromPoint(event.clientX, event.clientY) : event.target instanceof Element ? event.target : null;
+        pressed = hit || event.pointerType === "touch" ? { hit, point: event } : void 0;
       }, { passive: true });
       group.addEventListener("click", (event) => {
         const start = pressed;
         pressed = void 0;
-        if (start === void 0 || !event.detail || !(event.target instanceof Element)) return;
-        if (start !== event.target.closest("button, label, a, .cj-text")) {
-          event.preventDefault();
-          event.stopPropagation();
+        if (!start || !event.detail || !(event.target instanceof Element)) return;
+        const { hit, point } = start;
+        if ((hit?.closest(control) ?? null) === event.target.closest(control)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (point.pointerType === "touch" && hit?.isConnected && !hit.closest(control)) {
+          const day = hit.closest(".cj-day");
+          const entry = day && this.days.find((e) => e.node === day);
+          if (entry) this.clickContent(entry, point, hit);
         }
       }, true);
     }
@@ -4877,8 +4793,9 @@ ${report}
       this.records.set(key, record);
       const at = this.days.findIndex((d) => d.key === key);
       if (at >= 0) {
-        this.above = Math.max(batch, at);
-        this.below = Math.max(batch, this.days.length - at - 1);
+        const minimum = destination?.titleY === void 0 ? batch : 0;
+        this.above = Math.max(minimum, at);
+        this.below = Math.max(minimum, this.days.length - at - 1);
       }
       const s = this.scroller;
       const list = editor.querySelector(".content-container > listview-editor");
@@ -4897,7 +4814,7 @@ ${report}
       const after = body.nextElementSibling === this.spaceHolder ? this.spaceHolder : body;
       if (after.nextElementSibling !== this.older) after.after(this.older);
       this.layout(false);
-      if (this.moreBelow && this.older.offsetHeight < s.clientHeight) {
+      if (destination?.titleY === void 0 && this.moreBelow && this.older.offsetHeight < s.clientHeight) {
         this.below += batch;
         this.layout(false);
       }
@@ -4911,7 +4828,6 @@ ${report}
       const imagesChanged = this.settings.images !== settings.images;
       const linksChanged = this.settings.backlinks !== settings.backlinks;
       this.settings = settings;
-      if (!settings.writingSpace && this.writing) this.release();
       if (linksChanged) {
         for (const key of this.referenceDays) {
           if (settings.backlinks) this.empty.delete(key);
@@ -4943,6 +4859,8 @@ ${report}
       this.moreAbove = result.moreAbove;
       this.moreBelow = result.moreBelow;
       const pivot = dayNumber(active.date);
+      const previousEnd = this.days[this.days.length - 1];
+      if (previousEnd?.space && previousEnd.key !== result.keys[result.keys.length - 1]) previousEnd.space.style.maxHeight = "";
       const old = new Map(this.days.map((entry) => [entry.key, entry]));
       this.days = result.keys.map((key) => {
         const entry = old.get(key) || this.section(dateFromKey(key));
@@ -4963,14 +4881,9 @@ ${report}
       for (const entry of this.days) {
         const { node, key, header } = entry;
         this.syncDay(entry);
-        if (this.settings.writingSpace) {
-          const parent2 = key === pivot && !this.collapsed ? this.spaceHolder : node;
-          const space = entry.space ??= this.writingButton(entry);
-          if (space.parentElement !== parent2) parent2.append(space);
-        } else if (entry.space) {
-          entry.space.remove();
-          entry.space = void 0;
-        }
+        const host = key === pivot && !this.collapsed ? this.spaceHolder : node;
+        const space = entry.space ??= this.writingButton(entry);
+        if (space.parentElement !== host) host.append(space);
         if (key === this.today) header.setAttribute("aria-current", "date");
         else header.removeAttribute("aria-current");
         const group = Math.floor(key / 100);
@@ -4984,7 +4897,19 @@ ${report}
               { class: "cj-month", dataset: { cjMarker: marker } },
               h("span", null, monthFormat.format(entry.date))
             ));
-          } else if (marker !== "none") {
+          } else if (marker === "blank") {
+            node.prepend(h("button", {
+              type: "button",
+              class: "cj-separator",
+              dataset: { cjMarker: marker },
+              tabIndex: -1,
+              "aria-hidden": "true",
+              onClick: /* @__PURE__ */ __name((e) => {
+                const above = this.days[this.days.indexOf(entry) - 1];
+                if (above) this.writeBelow(above, e);
+              }, "onClick")
+            }));
+          } else if (marker === "line") {
             node.prepend(h("div", { class: "cj-separator", dataset: { cjMarker: marker }, "aria-hidden": "true" }));
           }
         }
@@ -5003,13 +4928,8 @@ ${report}
       s.classList.toggle("cj-month-left", this.settings.monthAlign === "left");
       s.classList.toggle("cj-month-right", this.settings.monthAlign === "right");
       s.classList.toggle("cj-month-double", this.settings.doubleMonthLine);
-      if (this.settings.writingSpace) {
-        s.style.setProperty("--cj-write-height", this.settings.spacePx + "px");
-        if (this.spaceHolder.nextElementSibling !== this.older) this.older.before(this.spaceHolder);
-      } else if (this.spaceHolder?.isConnected) {
-        this.spaceHolder.remove();
-        s.style.removeProperty("--cj-write-height");
-      }
+      s.style.setProperty("--cj-write-height", (this.settings.writingSpace ? this.settings.spacePx : 0) + "px");
+      if (this.spaceHolder.nextElementSibling !== this.older) this.older.before(this.spaceHolder);
       s.classList.toggle("cj-preview", this.collapsed);
       s.classList.toggle("cj-hover-rows", this.settings.hoverRows);
       s.classList.toggle("cj-hide-backlinks", !this.settings.backlinks);
@@ -5178,7 +5098,8 @@ ${report}
       s.style.setProperty("--cj-end", (icons?.width ? Math.max(0, bounds.right - icons.left) : 12) + "px");
       const inset = this.edge() - bounds.top;
       s.style.setProperty("--cj-inset", inset + "px");
-      this.older.style.paddingBottom = this.moreBelow ? "" : Math.max(0, s.clientHeight - inset - 60) + "px";
+      const end = this.days[this.days.length - 1]?.space;
+      if (end) end.style.maxHeight = this.moreBelow ? "" : Math.max(0, Math.floor((s.clientHeight - inset) / 3)) + "px";
     }
     edge() {
       const bar = this.scroller.querySelector(":scope > .panel-bar > .panel-plugin-bar");
@@ -5192,15 +5113,16 @@ ${report}
     destination(entry) {
       return { date: entry.date, guid: this.records.get(entry.key)?.guid };
     }
-    /** @param {1|-1} step */
-    crossDay(step) {
+    /** @param {1|-1} step @param {{entry:Entry, x:number}} [boundary] */
+    crossDay(step, boundary) {
       if (!this.ready) return false;
       const focus = document.activeElement;
-      const onFold = focus === this.fold || isKeyboardSink(focus) && this.dateCursor?.header === this.fold;
-      const focused = onFold ? this.find(this.record) : isKeyboardSink(focus) ? this.dateCursor?.entry : this.days.find((d) => d.header === focus);
-      if (!this.editing && !focused) return false;
-      const active = focused || this.find(this.record);
-      const x = focused ? this.dateCursor?.x ?? focused.header.getBoundingClientRect().left : exitColumn(this.editor, step);
+      const header = isKeyboardSink(focus) || focus === document.body ? this.dateCursor?.header : focus;
+      const onFold = !boundary && header === this.fold;
+      const focused = boundary ? void 0 : onFold ? this.find(this.record) : this.days.find((d) => d.header === header);
+      if (!boundary && !this.editing && !focused) return false;
+      const active = boundary?.entry || focused || this.find(this.record);
+      const x = boundary?.x ?? (focused ? this.dateCursor?.x ?? focused.header.getBoundingClientRect().left : exitColumn(this.editor, step));
       if (x === void 0 || !active) return false;
       if (active.key === this.today && this.upcomingVisible()) {
         if (onFold && step < 0) {
@@ -5228,16 +5150,20 @@ ${report}
       else this.open(target.entry, { move: { step, x } });
       return true;
     }
-    // Asking Thymer to open an unwritten day creates a page. Park keyboard
-    // focus on the real date button until the user activates it instead.
+    // Keep the title as the keyboard stop without creating a blank page.
+    // Once Thymer owns focus, moving it to a button would discard its
+    // virtual input and force another click to return to the same line.
     /** @param {Entry} entry @param {number} x @param {HTMLElement} [header] */
     focusDate(entry, x, header = entry.header) {
       this.clearDateCursor();
       this.release();
       this.interacted = true;
       this.scroller.classList.add("cj-on-title");
-      header.focus({ preventScroll: true });
-      this.dateCursor = { entry, header, x };
+      const input = header.ownerDocument?.activeElement;
+      const sink = input && isKeyboardSink(input) ? input : void 0;
+      if (sink) sink.addEventListener("blur", this.leaveTitle);
+      else header.focus({ preventScroll: true });
+      this.dateCursor = { entry, header, x, sink };
       header.classList.add("cj-date-cursor");
       header.onblur = (event) => {
         if (!isKeyboardSink(event.relatedTarget)) this.clearDateCursor();
@@ -5246,12 +5172,14 @@ ${report}
       this.scroller.scrollTop += Math.min(0, rect.top - this.edge() - 8) || Math.max(0, rect.bottom + 8 - this.scroller.getBoundingClientRect().bottom);
       this.fill();
     }
+    leaveTitle = /* @__PURE__ */ __name(() => this.clearDateCursor(), "leaveTitle");
     // In a background window activeElement changes without a blur event.
     // Clear the old marker explicitly before moving or reopening the editor.
     clearDateCursor() {
       if (!this.dateCursor) return;
       this.scroller.classList.remove("cj-on-title");
-      const { header } = this.dateCursor;
+      const { header, sink } = this.dateCursor;
+      sink?.removeEventListener("blur", this.leaveTitle);
       header.onblur = null;
       header.classList.remove("cj-date-cursor");
       this.dateCursor = void 0;
@@ -5387,20 +5315,23 @@ ${report}
         class: "cj-write",
         type: "button",
         "aria-label": "Write on " + entry.header.textContent,
-        onClick: /* @__PURE__ */ __name((e) => {
-          if (e.detail > 1 || this.closed || !this.settings.writingSpace || !entry.node.isConnected) return;
-          if (this.writing && dayNumber(this.writing.date) === entry.key) return;
-          this.open(entry, { write: true });
-        }, "onClick")
+        onClick: /* @__PURE__ */ __name((e) => this.writeBelow(entry, e), "onClick")
       });
     }
-    /** @param {Entry} entry @param {Pick<Destination,'line'|'offset'|'y'|'move'|'backlinksY'|'lineBacklinks'|'write'>} [point] */
+    /** @param {Entry} entry @param {MouseEvent} event */
+    writeBelow(entry, event) {
+      if (event.detail > 1 || this.closed || !entry.node.isConnected) return;
+      if (this.writing && dayNumber(this.writing.date) === entry.key) return;
+      this.open(entry, { write: true });
+    }
+    /** @param {Entry} entry @param {Pick<Destination,'line'|'x'|'dy'|'y'|'move'|'backlinksY'|'lineBacklinks'|'write'>} [point] */
     open(entry, point) {
       if (this.pin) {
         const previous2 = this.scroller.scrollTop;
         this.restorePin();
         if (point?.y !== void 0) point.y -= this.scroller.scrollTop - previous2;
       }
+      const fromTitle = !!this.dateCursor;
       this.clearDateCursor();
       if (document.activeElement === this.fold) this.fold.blur();
       const dest = { ...this.destination(entry), titleY: entry.header.getBoundingClientRect().top, ...point };
@@ -5411,6 +5342,12 @@ ${report}
         return;
       }
       const switching = dest.guid !== this.record.guid;
+      if (fromTitle && !switching && !this.collapsed && dest.move && resumeCaret(this.editor, dest.move)) {
+        this.release();
+        revealCaret(this.editor, this.scroller, this.edge());
+        this.fill();
+        return;
+      }
       const previous = switching && !this.collapsed && this.find(this.record);
       if (previous) {
         this.rememberEditor(previous);
@@ -5434,6 +5371,7 @@ ${report}
     }
     /** @param {Event} [event] */
     release = /* @__PURE__ */ __name((event) => {
+      if (event?.type === "pointerdown" && !event.isTrusted && this.scroller.classList.contains("cj-placing")) return;
       if (event?.type === "pointerdown" && event.target instanceof Element && event.target.closest(".cj-days")) return;
       if (event?.type === "pointerdown") this.clearDateCursor();
       if (event) this.interacted = true;
@@ -5442,7 +5380,7 @@ ${report}
       this.pin = void 0;
       this.followUntil = 0;
       window.cancelAnimationFrame(this.cursorFrame);
-      this.scroller.classList.remove("cj-opening");
+      this.scroller.classList.remove("cj-opening", "cj-placing");
     }, "release");
     // A panel change can reset scrollTop between layout and the next frame.
     // Correct it before the viewport calculation can evict the visible days.
@@ -5450,6 +5388,26 @@ ${report}
       if (!this.pin?.node.isConnected) return;
       const delta = this.pin.node.getBoundingClientRect().top - this.pin.top;
       if (Math.abs(delta) > 0.5) this.scroller.scrollTop += delta;
+    }
+    // Thymer resets its thumb on navigation and measures the editor before
+    // the surrounding days load. Paint the same native thumb from the full
+    // scroll range, leaving pointer handling and dragging to Thymer.
+    syncThumb() {
+      const s = this.scroller;
+      if (this.switching || this.pin) return;
+      if (!this.rail?.isConnected) {
+        this.rail = s.parentElement?.querySelector(":scope > .vscrollbar") ?? null;
+      }
+      const rail = this.rail;
+      if (!rail) return;
+      const length = rail.clientHeight;
+      const total = s.scrollHeight;
+      if (!length || !total) return;
+      const scale = length / total;
+      const top = Math.max(0, Math.min(s.scrollTop, total - s.clientHeight));
+      rail.style.setProperty("--cj-thumb-y", top * scale + "px");
+      rail.style.setProperty("--cj-thumb-height", s.clientHeight * scale + "px");
+      if (!rail.classList.contains("cj-journal-scroll")) rail.classList.add("cj-journal-scroll");
     }
     /** Only an explicit click on the writing space may add a line.
      * @param {Destination} request */
@@ -5478,14 +5436,15 @@ ${report}
     align(active, dest) {
       this.release();
       this.landing = dest?.move;
-      if (dest?.write && this.settings.writingSpace) this.writing = dest;
+      if (dest?.write) this.writing = dest;
+      if (dest?.move || dest?.write || dest?.line && !dest.lineBacklinks) this.scroller.classList.add("cj-placing");
       let adding = false;
       let added;
       const start = performance.now();
       let titleY = dest?.titleY;
       const previews = active.rows.querySelectorAll(".cj-image img").length;
-      const imagesExpected = !!active.rows.querySelector(".cj-image");
-      const expectFooter = this.settings.backlinks && !!active.footer;
+      const imagesExpected = !dest?.line && !!active.rows.querySelector(".cj-image");
+      const expectFooter = this.settings.backlinks && !!active.footer && dest?.backlinksY !== void 0;
       let waiting = !this.collapsed && dest?.titleY !== void 0 && (expectFooter || imagesExpected);
       let captured = false;
       let placed = false;
@@ -5541,19 +5500,14 @@ ${report}
               badge.click();
               return;
             }
-          } else placed = placeCaretAtLineOffset(this.editor, dest.line, dest.offset ?? "end");
+          } else if (row) placed = enterLine(row, dest.x, dest.dy);
         }
         if (!waiting && !placed && dest?.move && enterDay(this.editor, this.scroller, this.edge(), dest.move)) {
           placed = true;
           this.landing = void 0;
           titleY = active.header.getBoundingClientRect().top;
           const step = dest.move.again;
-          if (step) {
-            this.cursorFrame = window.requestAnimationFrame(() => {
-              if (!this.closed && this.plugin.ui.getActivePanel()?.getElement() === this.editor) this.crossDay(step);
-            });
-            return;
-          }
+          if (step && this.crossDay(step, { entry: active, x: dest.move.x })) return;
         }
         if (!waiting && !placed && dest?.backlinksY !== void 0) {
           const button = (
@@ -5568,17 +5522,21 @@ ${report}
           }
           this.warn("Backlinks are unavailable for this day");
         }
+        const settling = placed && dest?.line && row && !row.classList.contains("listitem-with-caret");
+        if (placed && !settling) this.scroller.classList.remove("cj-placing");
         if (placed && (dest?.move || dest?.write)) {
           this.followUntil = start + 2e3;
           revealCaret(this.editor, this.scroller, this.edge());
           titleY = active.header.getBoundingClientRect().top;
         }
-        if (this.writing || waiting || elapsed < ((dest?.line || dest?.move) && !placed ? 500 : 100)) {
+        if (this.writing || waiting || elapsed < (settling || (dest?.line || dest?.move) && !placed ? 500 : 100)) {
           if (titleY !== void 0) this.pin = { node: active.header, top: active.header.getBoundingClientRect().top };
           this.cursorFrame = window.requestAnimationFrame(adjust);
         } else {
           this.pin = void 0;
           this.landing = void 0;
+          this.scroller.classList.remove("cj-placing");
+          this.syncThumb();
         }
       }, "adjust");
       adjust();
@@ -5597,6 +5555,7 @@ ${report}
         this.layout();
       }
       this.updateLabel();
+      this.syncThumb();
       this.schedulePreviews();
       window.clearTimeout(this.saveTimer);
       this.saveTimer = window.setTimeout(() => {
@@ -5639,8 +5598,46 @@ ${report}
         for (let i = first; i <= last; i++) next.add(this.days[i]);
         for (let i = first - 1; i >= start; i--) next.add(this.days[i]);
       }
+      this.retainPreviews(next, bounds);
+      for (const entry of next) {
+        if (entry.loaded && entry.parts) this.showParts(entry, entry.parts, bounds);
+        if (entry.loaded && entry.columnParts) {
+          for (const parts of entry.columnParts) {
+            if (!parts[0].node.isConnected) entry.columnParts.delete(parts);
+            else this.showParts(entry, parts, bounds);
+          }
+        }
+        if (this.loading.size >= concurrentDays || entry.loaded || this.loading.has(entry)) continue;
+        if (!this.records.has(entry.key) || entry.rows.hidden && this.settings.compactCollapsed && this.expansion.get(entry.key) === false) continue;
+        void this.loadPreview(entry);
+      }
+    }
+    // Keep recently seen DOM in place without widening the loading window.
+    // Newest first, so the oldest days give way when the budget fills.
+    /** @param {Set<Entry>} next @param {DOMRect} bounds */
+    retainPreviews(next, bounds) {
+      const small = bounds.width < 700;
+      let pixels = bounds.height * (small ? 4 : 8);
+      let bytes = (small ? 12 : 40) * 1024 * 1024;
+      const recent = new Set(next);
       for (const entry of this.nearby) {
-        if (next.has(entry)) continue;
+        if (next.has(entry)) {
+          entry.retained = void 0;
+          continue;
+        }
+        if (entry.loaded && !entry.parts && !entry.columnParts && !this.loading.has(entry) && pixels > 0) {
+          const cost = entry.retained ??= {
+            height: Math.max(96, entry.node.getBoundingClientRect().height),
+            bytes: this.images.retainedBytes(entry.rows)
+          };
+          if (cost.height <= pixels && cost.bytes <= bytes) {
+            pixels -= cost.height;
+            bytes -= cost.bytes;
+            recent.add(entry);
+            continue;
+          }
+        }
+        entry.retained = void 0;
         entry.revision++;
         this.recycle(entry.rows);
         entry.parts = void 0;
@@ -5654,19 +5651,7 @@ ${report}
         entry.sources = void 0;
         entry.targets = void 0;
       }
-      this.nearby = next;
-      for (const entry of next) {
-        if (entry.loaded && entry.parts) this.showParts(entry, entry.parts, bounds);
-        if (entry.loaded && entry.columnParts) {
-          for (const parts of entry.columnParts) {
-            if (!parts[0].node.isConnected) entry.columnParts.delete(parts);
-            else this.showParts(entry, parts, bounds);
-          }
-        }
-        if (this.loading.size >= concurrentDays || entry.loaded || this.loading.has(entry)) continue;
-        if (!this.records.has(entry.key) || entry.rows.hidden && this.settings.compactCollapsed && this.expansion.get(entry.key) === false) continue;
-        void this.loadPreview(entry);
-      }
+      this.nearby = recent;
     }
     /** @param {HTMLElement} node */
     recycle(node) {
@@ -5686,7 +5671,7 @@ ${report}
       const last = at(bounds.bottom + previewMargin);
       for (const [i, { node, lines }] of parts.entries()) {
         if (i < first || i > last) {
-          this.recycle(node);
+          if (node.firstChild && (i < first - 1 || i > last + 1 || node.querySelector(".cj-image"))) this.recycle(node);
         } else if (!node.firstChild) {
           const before = node.getBoundingClientRect();
           node.style.height = "";
@@ -5743,8 +5728,35 @@ ${report}
       const title = dateFormat.format(date).replace(/\s+(\S+)$/, "\xA0$1");
       entry.header.append(h("span", null, title));
       entry.header.onclick = () => this.toggle(entry);
+      node.addEventListener("click", (e) => this.clickContent(entry, e));
       node.append(entry.header, rows);
       return entry;
+    }
+    /** @param {Entry} entry @param {MouseEvent} event @param {EventTarget|null} [target] */
+    clickContent(entry, event, target = event.target) {
+      if (!(target instanceof Element) || event.defaultPrevented || this.closed || !entry.node.isConnected || target.closest('button:not(.cj-text), label, input, a[href], [role="link"], [data-cj-marker]')) return;
+      if (target === entry.node) {
+        if (event.clientY >= entry.header.getBoundingClientRect().bottom) {
+          this.open(entry, { move: { step: 1, x: event.clientX } });
+        }
+        return;
+      }
+      if (!entry.rows.contains(target)) return;
+      if (target.closest(".cj-backlinks")) return this.writeBelow(entry, event);
+      let row = target.closest(".cj-line");
+      if (!row) {
+        const area = target.closest(".cj-column, .cj-part") ?? entry.rows;
+        row = [...area.querySelectorAll(".cj-line")].find((line2) => {
+          const box = line2.getBoundingClientRect();
+          return event.clientY >= box.top && event.clientY < box.bottom;
+        }) ?? null;
+      }
+      const line = row?.getAttribute("data-cj-line");
+      const content = row?.querySelector(".cj-text-content");
+      if (!line || !content) return this.open(entry, { move: { step: 1, x: event.clientX } });
+      const y = content.getBoundingClientRect().top;
+      const pointer = event.detail || event.type === "pointerdown";
+      this.open(entry, { line, y, x: pointer ? event.clientX : Infinity, dy: pointer ? event.clientY - y : Infinity });
     }
     /** Derive the heading and body together, including after delayed edits.
      * @param {Entry} entry */
@@ -6020,6 +6032,7 @@ ${report}
       row.style.setProperty("--cj-depth", String(Math.min(depth, 12)));
       const { type } = line;
       const guid = occurrence || line.guid;
+      if (type !== "image") row.dataset.cjLine = guid;
       if ((type === "ref" || type === "text") && line.props?.itemref && !line.segments.length) row.dataset.cjRef = guid;
       if (String(type) === "hr") {
         row.classList.add("listitem-hr");
@@ -6131,14 +6144,6 @@ ${report}
           }
         };
       } else button.type = "button";
-      button.onclick = (e) => {
-        if (e.target instanceof Element && e.target.closest("a[href]")) return;
-        this.open(entry, type === "image" ? {} : {
-          line: guid,
-          offset: clickOffset(e),
-          y: content.getBoundingClientRect().top
-        });
-      };
       row.append(button);
       return row;
     }
@@ -6152,6 +6157,10 @@ ${report}
       this.clearDateCursor();
       this.images.clear();
       this.resize.disconnect();
+      this.rail?.classList.remove("cj-journal-scroll");
+      this.rail?.style.removeProperty("--cj-thumb-y");
+      this.rail?.style.removeProperty("--cj-thumb-height");
+      this.rail = null;
       this.foldObserver.disconnect();
       this.release();
       const s = this.scroller;
@@ -6355,6 +6364,37 @@ ${report}
   }
   __name(viewMenu, "viewMenu");
 
+  // title.js
+  function pinJournalTitle(doc) {
+    const page = doc.querySelector("head > title");
+    const bar = doc.querySelector(".title-bar .title-bar-title-text");
+    const targets = [page, bar].filter((node) => node !== null);
+    const suffix = (bar?.textContent || page?.textContent || "").match(/ [-–—] .+$/)?.[0] || "";
+    const stable = "Journal" + suffix;
+    const native = /* @__PURE__ */ new Map();
+    const observer = new MutationObserver(paint);
+    function paint() {
+      observer.disconnect();
+      for (const node of targets) {
+        const text = node.textContent || "";
+        if (text !== stable) {
+          if (text && !text.includes("ascii-spinner")) native.set(node, text);
+          node.textContent = stable;
+        }
+        observer.observe(node, { childList: true });
+      }
+    }
+    __name(paint, "paint");
+    paint();
+    return () => {
+      observer.disconnect();
+      for (const [node, text] of native) {
+        if (node.textContent === stable) node.textContent = text;
+      }
+    };
+  }
+  __name(pinJournalTitle, "pinJournalTitle");
+
   // journal.css
   var journal_default = `.panel .panel-plugin-bar-inner:has(> .cj-switch) {
 	flex-wrap: wrap;
@@ -6421,6 +6461,10 @@ ${report}
 .panel-scroller-y.plg-continuous-journal {
 	overflow-anchor: none;
 	--cj-context-height: max(32px, var(--cj-tabs-height, 0px));
+}
+.panel > .vscrollbar.cj-journal-scroll:not(.dragging) > .vscrollbar-thumb {
+	transform: translateY(var(--cj-thumb-y)) !important;
+	height: var(--cj-thumb-height) !important;
 }
 .plg-continuous-journal > .panel-bar > .panel-bar--tabsbar {
 	margin-bottom: calc(0px - var(--cj-tabs-height, 0px)) !important;
@@ -6558,6 +6602,8 @@ ${report}
 	opacity: 1;
 }
 .plg-continuous-journal .cj-days {
+	--cj-day-gap: 24px;
+	--cj-title-gap: var(--cj-heading-gap, 10px);
 	display: flow-root;
 	color: var(--text-default);
 	font-size: var(--cj-font-size, 16px);
@@ -6567,7 +6613,8 @@ ${report}
    shares its horizontal margins but must size to its button alone. */
 .plg-continuous-journal .cj-day,
 .plg-continuous-journal > .cj-days.layout-margin { height: auto; }
-.plg-continuous-journal .cj-day { display: flow-root; padding-top: 24px; }
+.plg-continuous-journal .cj-day { display: flow-root; }
+.plg-continuous-journal .cj-newer > .cj-day:first-child { padding-top: var(--cj-day-gap); }
 .plg-continuous-journal .cj-rows {
 	display: flow-root;
 	position: relative;
@@ -6575,7 +6622,8 @@ ${report}
 }
 .plg-continuous-journal .cj-part { display: flow-root; }
 /* Keep the preview in place until the native editor has rendered its rows. */
-.plg-continuous-journal:is(.cj-preview, .cj-opening) > .panel-body {
+.plg-continuous-journal:is(.cj-preview, .cj-opening) > .panel-body,
+.plg-continuous-journal > .panel-body:not(:has(.content-container > listview-editor .listitem)) {
 	/* Contain the temporary margin on Thymer's empty properties editor. */
 	display: flow-root;
 	visibility: hidden;
@@ -6583,7 +6631,7 @@ ${report}
 	overflow: clip;
 }
 /* Cursor Tweaks measures laid-out carets, including visibility-hidden ones. */
-.plg-continuous-journal:is(.cj-preview, .cj-opening, .cj-on-title) > .panel-body .listview-caret-self {
+.plg-continuous-journal:is(.cj-preview, .cj-opening, .cj-on-title, .cj-placing) > .panel-body .listview-caret-self {
 	display: none !important;
 }
 .plg-continuous-journal:not(.cj-preview, .cj-opening) > .cj-newer:has(+ .panel-body .content-container > listview-editor .listitem) > .cj-day:last-child > .cj-rows {
@@ -6623,8 +6671,10 @@ ${report}
 	line-height: 1.25;
 	overflow-wrap: anywhere;
 	text-wrap: balance;
-	margin: 0 0 var(--cj-heading-gap, 10px);
+	margin: 0 0 var(--cj-title-gap);
 }
+.plg-continuous-journal :is(.cj-day, .cj-rows, .cj-line) { cursor: text; }
+.plg-continuous-journal [data-cj-marker] { cursor: default; }
 .plg-continuous-journal .cj-days .cj-day-title:is(:hover, [aria-current="date"]) { color: var(--logo-color); }
 .plg-continuous-journal .cj-days .cj-day-title.cj-date-cursor {
 	position: relative;
@@ -6644,14 +6694,21 @@ ${report}
 	height: var(--cj-line-height, var(--ed-line-height, 26px));
 	cursor: text;
 }
-.plg-continuous-journal .cj-days .cj-write {
+.plg-continuous-journal .cj-days :is(.cj-write, .cj-separator[data-cj-marker="blank"]) {
 	display: block;
 	grid-column: 1 / -1;
 	width: 100%;
-	height: var(--cj-write-height);
 	min-height: 0;
 	cursor: text;
 	touch-action: manipulation;
+}
+/* Cover the title margin too when there is no body between it and the gap. */
+.plg-continuous-journal .cj-rows:is([hidden], :empty) + .cj-write {
+	--cj-unused-gap: var(--cj-title-gap);
+}
+.plg-continuous-journal .cj-days .cj-write {
+	margin-top: calc(0px - var(--cj-unused-gap, 0px));
+	height: calc(var(--cj-day-gap) + var(--cj-write-height, 0px) + var(--cj-unused-gap, 0px));
 }
 .plg-continuous-journal .cj-line {
 	position: relative;
@@ -6721,16 +6778,18 @@ ${report}
 .plg-continuous-journal .cj-quote { font-style: italic; color: var(--text-muted); }
 .plg-continuous-journal .cj-line code { font-size: .9em; background: var(--hover-subtle); }
 
-.plg-continuous-journal .cj-days .cj-compact { padding-top: 10px; }
+.plg-continuous-journal .cj-days .cj-compact {
+	--cj-day-gap: 10px;
+	--cj-title-gap: 4px;
+}
 .plg-continuous-journal .cj-rows[hidden] { display: none; }
 .plg-continuous-journal .cj-days .cj-compact .cj-day-title {
 	font-size: 1em;
 	line-height: 1.5;
 	font-weight: 500;
 	color: var(--text-muted);
-	margin-bottom: 4px;
 }
-.plg-continuous-journal .cj-days .cj-compact .cj-day-title:hover { color: var(--logo-color); }
+.plg-continuous-journal .cj-days .cj-compact .cj-day-title:is(:hover, .cj-date-cursor) { color: var(--logo-color); }
 .plg-continuous-journal .cj-separator[data-cj-marker="blank"] {
 	height: var(--cj-line-height, var(--ed-line-height, 26px));
 }
@@ -6830,19 +6889,17 @@ ${report}
 		.panel .panel-plugin-bar-inner:has(> .cj-switch) > .panel-plugin-bar-buttons { gap: 0; }
 		.panel .panel-plugin-bar-inner:has(> .cj-switch) > .panel-plugin-bar-buttons button { padding-inline: 2px; }
 	}
-	.plg-continuous-journal .cj-days .cj-day { padding-top: 12px; }
-	.plg-continuous-journal .cj-days .cj-compact { padding-top: 0; }
+	.plg-continuous-journal .cj-days,
+	.plg-continuous-journal .cj-days .cj-compact { --cj-day-gap: 16px; }
+	.plg-continuous-journal .cj-days { --cj-title-gap: var(--cj-heading-gap, 0px); }
+	.plg-continuous-journal .cj-days .cj-compact { --cj-title-gap: 0px; }
 	.plg-continuous-journal .cj-compact > .cj-separator[data-cj-marker="line"] { margin-block: 6px; }
 	.plg-continuous-journal .cj-days .cj-links-only .cj-backlinks { margin-block: 0; }
 	.plg-continuous-journal .cj-links-only .references-toggle { min-width: 44px; min-height: 44px; }
 	.plg-continuous-journal .cj-days .cj-day-title,
 	.plg-continuous-journal .cj-days .cj-compact .cj-day-title {
 		min-height: 44px;
-		margin-bottom: 0;
 		touch-action: manipulation;
-	}
-	.plg-continuous-journal .cj-days .cj-day:not(.cj-compact) .cj-day-title {
-		margin-bottom: var(--cj-heading-gap, 0px);
 	}
 	.plg-continuous-journal .cj-task .cj-check input {
 		inset: 50% -1ch auto auto;
@@ -6869,7 +6926,7 @@ ${report}
 `;
 
   // plugin.js
-  var PLUGIN_VERSION = "1.5.0";
+  var PLUGIN_VERSION = "1.5.7";
   var name = "Continuous Journal";
   var slug = "continuous-journal";
   var settingsType = slug + "-settings";
@@ -6912,6 +6969,8 @@ ${report}
     }
     /** @type {(() => void) | undefined} */
     cancelSettle;
+    /** @type {(() => void) | undefined} */
+    restoreTitle;
     opening = false;
     onLoad() {
       pingInstall(slug);
@@ -6946,7 +7005,10 @@ ${report}
       for (const type of ["beforeinput", "paste", "cut"]) window.addEventListener(type, this.guardPreview, true);
       this.handlers.push(
         this.events.on("panel.navigated", (e) => this.bind(e.panel)),
-        this.events.on("panel.focused", (e) => this.bind(e.panel)),
+        this.events.on("panel.focused", (e) => {
+          this.bind(e.panel);
+          this.syncTitle();
+        }),
         this.events.on("panel.closed", (e) => {
           const id = e.panel.getId();
           this.pending.delete(id);
@@ -6973,6 +7035,7 @@ ${report}
     }
     onUnload() {
       this.disabled = true;
+      this.syncTitle();
       this.cancelSettle?.();
       window.removeEventListener("keydown", this.onKey, true);
       for (const type of ["beforeinput", "paste", "cut"]) window.removeEventListener(type, this.guardPreview, true);
@@ -7076,6 +7139,16 @@ ${report}
     warn = /* @__PURE__ */ __name((message) => {
       this.ui.addToaster({ title: name, message, dismissible: true, autoDestroyTime: 4500 });
     }, "warn");
+    syncTitle() {
+      const active = !this.disabled && this.ui.getActivePanel();
+      const pane = active && this.panes.get(active.getId());
+      if (pane && pane.feed) {
+        this.restoreTitle ??= pinJournalTitle(pane.scroller.ownerDocument);
+      } else {
+        this.restoreTitle?.();
+        this.restoreTitle = void 0;
+      }
+    }
     /** @param {string} id @param {boolean} [leavingJournal] */
     unbind(id, leavingJournal = false) {
       window.clearTimeout(this.retries.get(id));
@@ -7087,6 +7160,7 @@ ${report}
       pane.control.remove();
       this.panes.delete(id);
       pane.feed?.close({ toDay: leavingJournal });
+      this.syncTitle();
     }
     /** @param {PluginPanel} panel */
     bind(panel2, attempts = 5) {
@@ -7223,9 +7297,11 @@ ${report}
           if (feed.closed) return;
           feed.close();
           pane.feed = null;
+          this.syncTitle();
           this.warn("Could not load the journal. Select Continuous to retry.");
         });
       }
+      this.syncTitle();
     }
     /** @param {boolean} next @param {Pane} [pane] */
     choose(next, pane) {
